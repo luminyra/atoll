@@ -40,7 +40,7 @@ and 15 minutes; change them with ATOLL_LEASES_LIMIT, ATOLL_CPU,
 ATOLL_MEMORY_MIB and ATOLL_LEASES_TTL. The API listens on ATOLL_ADDR
 (127.0.0.1:9148) and `/livez`, `/readyz` and `/metrics` on
 ATOLL_INTERNAL_ADDR (127.0.0.1:9149). Every setting can also come from a
-flag or the YAML file that `-config` or ATOLL_CONFIG names;
+flag or the TOML file that `-config` or ATOLL_CONFIG names;
 `go run ./cmd/atoll -h` lists them, and `atoll check` validates them. Set
 ATOLL_TELEMETRY_OTLP_ENDPOINT to export traces, metrics and logs. Errors
 are `application/problem+json` responses. Use trusted builders and images. No private network guarantee.

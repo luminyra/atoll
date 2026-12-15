@@ -1,12 +1,12 @@
 // Command atoll runs a single-template sandbox controller.
 //
-//	atoll [-config atoll.yaml]                                  serve
-//	atoll review [-config atoll.yaml]                           list leases that need review
+//	atoll [-config atoll.toml]                                  serve
+//	atoll review [-config atoll.toml]                           list leases that need review
 //	atoll resolve-absent LEASE CHECKS EVIDENCE_REF [-config …]  confirm a lease's sandbox is gone
-//	atoll check [-config atoll.yaml]                            validate the configuration and exit
+//	atoll check [-config atoll.toml]                            validate the configuration and exit
 //	atoll version                                               print the version
 //
-// Settings come from flags, ATOLL_ variables and the YAML file that -config
+// Settings come from flags, ATOLL_ variables and the TOML file that -config
 // or ATOLL_CONFIG names; atoll -h lists them.
 package main
 
