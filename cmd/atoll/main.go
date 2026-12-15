@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/atoll"
 	"github.com/luminyra/cask"
 	"github.com/luminyra/isle"
+	"github.com/luminyra/isle/opensandbox"
 	"github.com/luminyra/tick"
 	"github.com/luminyra/ward/authz"
 )
@@ -33,7 +34,7 @@ func main() {
 	case "fly":
 		p, err = isle.NewFly("https://api.machines.dev", os.Getenv("ATOLL_FLY_APP"), os.Getenv("ATOLL_PROVIDER_KEY"))
 	case "opensandbox":
-		p, err = isle.NewOpenSandbox(os.Getenv("ATOLL_ORIGIN"), os.Getenv("ATOLL_PROVIDER_KEY"))
+		p, err = opensandbox.New(os.Getenv("ATOLL_ORIGIN"), os.Getenv("ATOLL_PROVIDER_KEY"))
 	default:
 		log.Fatal("unknown provider")
 	}

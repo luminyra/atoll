@@ -20,6 +20,7 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/crew"
 	"github.com/luminyra/isle"
+	"github.com/luminyra/isle/opensandbox"
 	"github.com/luminyra/tick"
 	"github.com/luminyra/tide"
 	"github.com/luminyra/ward/authz"
@@ -233,11 +234,11 @@ func TestRecovery(t *testing.T) {
 
 func TestLocal(t *testing.T) {
 	if os.Getenv("ISLE_ORIGIN") == "" {
-		t.Skip("run with isle/local.sh")
+		t.Skip("run with isle/opensandbox/local.sh")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	p, err := isle.NewOpenSandbox(os.Getenv("ISLE_ORIGIN"), os.Getenv("OPENSANDBOX_SERVER_API_KEY"))
+	p, err := opensandbox.New(os.Getenv("ISLE_ORIGIN"), os.Getenv("OPENSANDBOX_SERVER_API_KEY"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,8 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/luminyra/cask v0.4.1
 	github.com/luminyra/crew v0.3.0
-	github.com/luminyra/isle v0.1.0
+	github.com/luminyra/isle v0.2.0
+	github.com/luminyra/isle/opensandbox v0.1.0
 	github.com/luminyra/tick v0.3.0
 	github.com/luminyra/tide v0.3.0
 	github.com/luminyra/ward v0.11.0

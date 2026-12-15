@@ -14,7 +14,8 @@ PostgreSQL schema. Go 1.27, Docker and the
 docker pull alpine:3.23
 docker pull opensandbox/execd:v1.1.0
 make check
-sh ../isle/local.sh sh integration.sh -v
+git clone https://github.com/luminyra/isle.git ../isle
+sh ../isle/opensandbox/local.sh sh integration.sh -v
 ```
 
 Expect TestRecovery and TestLocal to pass. The first injects provider failures,
