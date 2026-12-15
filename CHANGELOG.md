@@ -15,7 +15,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `atoll version` are new. An internal listener (`ATOLL_INTERNAL_ADDR`,
   default 127.0.0.1:9149) serves `/livez`, `/readyz` with a PostgreSQL check,
   and `/metrics`; requests, queries and reconcile runs are traced through
-  OpenTelemetry.
+  OpenTelemetry, and reconcile runs are counted and timed with
+  `obs/oteltick`.
 - API errors are `application/problem+json` bodies with the same status
   codes as before, and a handler panic becomes a 500 problem.
 

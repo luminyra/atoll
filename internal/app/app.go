@@ -16,6 +16,7 @@ import (
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/obs/otelcask"
+	"github.com/luminyra/obs/oteltick"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
@@ -192,7 +193,7 @@ func newService(c *ioc.Container) (*Service, error) {
 		IdleTimeout:  time.Minute,
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
 	}
-	scheduler := &tick.Scheduler{Logger: logger}
+	scheduler := &tick.Scheduler{Logger: logger, Observe: oteltick.Observe(ins, nil)}
 	lifecycle.Add(srv.Hook("controller", func(ctx context.Context) error {
 		s, err := atoll.New(ctx, db, atoll.Config{
 			BackendID: cfg.BackendID,
@@ -208,15 +209,8 @@ func newService(c *ioc.Container) (*Service, error) {
 		if err != nil {
 			return errors.New("configuration or migration failed")
 		}
-		job := s.Job(cfg.Leases.Reconcile)
-		run := job.Run
-		job.Run = func(ctx context.Context) error {
-			ctx, end := ins.StartJob(ctx, job.Name)
-			err := run(ctx)
-			end(err)
-			return err
-		}
-		scheduler.Add(job)
+		// Each reconcile run is a trace of its own.
+		scheduler.Add(oteltick.Job(ins, s.Job(cfg.Leases.Reconcile)))
 		handler := s.Handler()
 		if cfg.AccessLog {
 			handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{RequestIDHeader: "X-Request-Id"})(handler)

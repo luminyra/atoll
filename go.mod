@@ -12,6 +12,7 @@ require (
 	github.com/luminyra/isle v0.2.0
 	github.com/luminyra/isle/opensandbox v0.1.0
 	github.com/luminyra/obs/otelcask v0.1.2
+	github.com/luminyra/obs/oteltick v0.1.0
 	github.com/luminyra/obs/telemetry v0.6.1
 	github.com/luminyra/sl v0.6.0
 	github.com/luminyra/srv v0.6.0
