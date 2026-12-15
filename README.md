@@ -34,9 +34,16 @@ for cleanup after interruption. Fly and a deployed Worker are not exercised.
 Run `go run ./cmd/atoll` with ATOLL_DATABASE_URL for a dedicated PostgreSQL
 database, ATOLL_WARD_ORIGIN, ATOLL_PROVIDER (opensandbox or fly),
 ATOLL_PROVIDER_KEY, ATOLL_TEMPLATE (immutable revision), ATOLL_IMAGE,
-and either ATOLL_ORIGIN (OpenSandbox origin) or ATOLL_FLY_APP. The demo
-allows one sandbox per app and organization or individual, one CPU, 256 MiB
-and 15 minutes. Use trusted builders and images. No private network guarantee.
+and either ATOLL_ORIGIN (OpenSandbox origin) or ATOLL_FLY_APP. The defaults
+allow one sandbox per app and organization or individual, one CPU, 256 MiB
+and 15 minutes; change them with ATOLL_LEASES_LIMIT, ATOLL_CPU,
+ATOLL_MEMORY_MIB and ATOLL_LEASES_TTL. The API listens on ATOLL_ADDR
+(127.0.0.1:9148) and `/livez`, `/readyz` and `/metrics` on
+ATOLL_INTERNAL_ADDR (127.0.0.1:9149). Every setting can also come from a
+flag or the YAML file that `-config` or ATOLL_CONFIG names;
+`go run ./cmd/atoll -h` lists them, and `atoll check` validates them. Set
+ATOLL_TELEMETRY_OTLP_ENDPOINT to export traces, metrics and logs. Errors
+are `application/problem+json` responses. Use trusted builders and images. No private network guarantee.
 Ward must expose authz and assign sandbox_builder in the app and current
 organization. Never include tokens or secrets in images, task data or logs.
 
