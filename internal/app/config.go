@@ -13,9 +13,12 @@ import (
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/toml"
 	"github.com/luminyra/conf"
+	"github.com/luminyra/disc"
+	"github.com/luminyra/disc/consul"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/isle/opensandbox"
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/veto"
@@ -29,9 +32,10 @@ type Config struct {
 	// Addr is the address of the lease API. Keep it on loopback or behind
 	// TLS.
 	Addr string `toml:"addr" env:"ADDR" default:"127.0.0.1:9148" usage:"address of the lease API"`
-	// WardOrigin is Ward's origin: HTTPS, or HTTP on loopback. Serving
-	// requires it; the review commands do not.
-	WardOrigin string `toml:"ward_origin" env:"WARD_ORIGIN" usage:"Ward origin, HTTPS or loopback HTTP; required to serve"`
+	// WardOrigin is Ward's origin: HTTPS, or HTTP on loopback; or
+	// disc:///ward-http, Ward's HTTP instances as discovery reports them.
+	// Serving requires it; the review commands do not.
+	WardOrigin string `toml:"ward_origin" env:"WARD_ORIGIN" usage:"Ward origin, HTTPS or loopback HTTP, or disc:///ward-http; required to serve"`
 	// BackendID distinguishes clusters or accounts that share the same
 	// provider endpoint.
 	BackendID string `toml:"backend_id" env:"BACKEND_ID" required:"true" usage:"ID of the provider cluster or account"`
@@ -59,6 +63,12 @@ type Config struct {
 	Log       sl.Config        `toml:"log" env:"LOG"`
 	Telemetry telemetry.Config `toml:"telemetry" env:"TELEMETRY"`
 	Lifecycle srv.Config       `toml:"lifecycle" env:"LIFECYCLE"`
+	// Discovery registers the lease API in Consul while atoll is ready, as
+	// atoll, and resolves a disc:/// ward_origin.
+	Discovery consul.ServiceConfig `toml:"discovery" env:"DISCOVERY"`
+	// Identity is atoll's identity among the platform's services: the API
+	// serves mutual TLS with it, and atoll calls Ward with it.
+	Identity workload.Config `toml:"identity" env:"IDENTITY"`
 }
 
 // Leases bounds the leases of each tenant and says how often the
@@ -84,8 +94,14 @@ func (c Config) Validate() error {
 		veto.When(c.Provider == "fly", veto.Field("fly_app", c.FlyApp, veto.Required)),
 		veto.When(c.Provider == "opensandbox", veto.Field("origin", c.Origin, veto.Required)),
 		veto.Field("ward_origin", c.WardOrigin, func(s string) error {
+			if _, ok := disc.Target(s); ok {
+				if !c.Discovery.Enabled {
+					return veto.Fail("DISCOVERY", "disc:/// needs discovery.enabled")
+				}
+				return nil
+			}
 			if _, err := authz.NewClient(s); s != "" && err != nil {
-				return veto.Fail("ORIGIN", "must be an HTTPS origin, or HTTP on loopback")
+				return veto.Fail("ORIGIN", "must be an HTTPS origin, HTTP on loopback, or disc:///<service>")
 			}
 			return nil
 		}),

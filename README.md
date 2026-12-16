@@ -47,6 +47,18 @@ are `application/problem+json` responses. Use trusted builders and images. No pr
 Ward must expose authz and assign sandbox_builder in the app and current
 organization. Never include tokens or secrets in images, task data or logs.
 
+**Discovery and service identity.** With `[discovery]`
+(ATOLL_DISCOVERY_ENABLED, ATOLL_DISCOVERY_ADDRESS such as `atoll:9148`,
+ATOLL_DISCOVERY_CONSUL_ADDR), atoll registers its API in Consul as `atoll`
+while it is ready and withdraws it before it drains, and
+`ward_origin = "disc:///ward-http"` reaches Ward's HTTP instances by name.
+With `[identity]` (a [seal/workload](https://github.com/luminyra/seal/tree/main/workload)
+certificate, key and the platform's authorities), the API serves mutual TLS
+as `spiffe://<trust_domain>/atoll`, and atoll calls Ward with its
+certificate and, with `identity.tokens.client_secret`, a service token; Ward
+then admits only coffer and atoll to its delegation API. Calls to Ward get a
+span, retries and a breaker either way.
+
 ```sh
 base=http://127.0.0.1:9148/v1/leases
 curl -H "Authorization: Bearer $WARD_TOKEN" -H "Idempotency-Key: demo1" -X POST "$base"

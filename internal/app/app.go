@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,11 +14,16 @@ import (
 
 	"github.com/luminyra/atoll"
 	"github.com/luminyra/cask"
+	"github.com/luminyra/disc"
+	"github.com/luminyra/disc/consul"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/obs/otelcask"
+	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/oteltick"
+	"github.com/luminyra/obs/oteltrans"
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/tick"
@@ -154,14 +160,49 @@ func register(c *ioc.Container, cfg Config, o Options, logger *slog.Logger) {
 		}
 		return p, nil
 	})
-	c.Provide(func(c *ioc.Container) (*authz.Client, error) {
-		ward, err := authz.NewClient(c.Need[Config]().WardOrigin)
+	c.Provide(func(c *ioc.Container) (membership, error) {
+		cfg := c.Need[Config]()
+		d, a, err := consul.Join(cfg.Discovery, "atoll", map[string]string{disc.MetaProtocol: "http"}, c.Need[*slog.Logger]())
 		if err != nil {
-			return nil, srv.UsageError(err)
+			return membership{}, srv.UsageError(fmt.Errorf("discovery: %w", err))
+		}
+		id, err := workload.New(cfg.Identity, "atoll", c.Need[*slog.Logger]())
+		if err != nil {
+			return membership{}, srv.UsageError(fmt.Errorf("identity: %w", err))
+		}
+		return membership{d, a, id}, nil
+	})
+	// Ward's delegation API, by name and with atoll's identity when they
+	// are configured.
+	c.Provide(func(c *ioc.Container) (*oteltrans.HTTPClient, error) {
+		cfg, m, ins := c.Need[Config](), c.Need[membership](), c.Need[*telemetry.Instruments]()
+		client, err := oteltrans.NewHTTPClient(ins, oteltrans.HTTPConfig{
+			Name: "ward", Target: cfg.WardOrigin, Discoverer: m.discoverer, Identity: m.identity,
+			Timeout: 5 * time.Second, Metrics: otelresil.New(ins),
+		})
+		if err != nil {
+			return nil, srv.UsageError(fmt.Errorf("ward_origin: %w", err))
+		}
+		return client, nil
+	})
+	c.Provide(func(c *ioc.Container) (*authz.Client, error) {
+		client := c.Need[*oteltrans.HTTPClient]()
+		ward, err := authz.NewClientWith(client.Origin, client.Client)
+		if err != nil {
+			return nil, srv.UsageError(fmt.Errorf("ward_origin: %w", err))
 		}
 		return ward, nil
 	})
 	c.Provide(newService)
+}
+
+// membership is atoll's place among the services: the discoverer of
+// disc:/// targets and the announcer, both nil without discovery, and its
+// identity, nil without one.
+type membership struct {
+	discoverer disc.Discoverer
+	announcer  *disc.Announcer
+	identity   *workload.Identity
 }
 
 // Service is the assembled atoll process: the internal listener first, so
@@ -174,8 +215,13 @@ type Service struct {
 func newService(c *ioc.Container) (*Service, error) {
 	cfg, logger, ins := c.Need[Config](), c.Need[*slog.Logger](), c.Need[*telemetry.Instruments]()
 	db, p, ward := c.Need[*cask.DB](), c.Need[isle.Provider](), c.Need[*authz.Client]()
+	m, client := c.Need[membership](), c.Need[*oteltrans.HTTPClient]()
 	life := cfg.Lifecycle
 	life.Logger = logger
+	if m.announcer != nil && life.WithdrawTimeout == 0 {
+		// The announcer withdraws atoll before the API drains.
+		life.WithdrawTimeout = cmp.Or(cfg.Discovery.Announce.Timeout, 5*time.Second)
+	}
 	lifecycle := srv.New(life)
 	lifecycle.Check("postgres", db.Ping)
 
@@ -192,6 +238,10 @@ func newService(c *ioc.Container) (*Service, error) {
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  time.Minute,
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
+		TLSConfig:    m.identity.ServerTLS(),
+	}
+	if m.identity != nil {
+		lifecycle.Add(srv.Worker("identity", m.identity.Run))
 	}
 	scheduler := &tick.Scheduler{Logger: logger, Observe: oteltick.Observe(ins, nil)}
 	lifecycle.Add(srv.Hook("controller", func(ctx context.Context) error {
@@ -211,7 +261,8 @@ func newService(c *ioc.Container) (*Service, error) {
 		}
 		// Each reconcile run is a trace of its own.
 		scheduler.Add(oteltick.Job(ins, s.Job(cfg.Leases.Reconcile)))
-		handler := s.Handler()
+		// The calling service, by its certificate or service token.
+		handler := m.identity.HTTP(s.Handler())
 		if cfg.AccessLog {
 			handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{RequestIDHeader: "X-Request-Id"})(handler)
 		}
@@ -223,6 +274,10 @@ func newService(c *ioc.Container) (*Service, error) {
 	server := srv.HTTP(cfg.Addr, api)
 	addrs["api"] = server.Addr
 	lifecycle.Add(srv.Serve("api", server))
+	if m.announcer != nil {
+		lifecycle.Add(srv.Serve("announce", m.announcer))
+	}
+	lifecycle.Add(srv.Hook("ward-client", nil, func(context.Context) error { client.Close(); return nil }))
 	started := c.Need[Options]().Started
 	lifecycle.Add(srv.Hook("started", func(context.Context) error {
 		bound := map[string]net.Addr{}

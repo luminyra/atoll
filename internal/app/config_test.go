@@ -73,3 +73,25 @@ func TestRunRequiresTheServingSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadReachesWardByName(t *testing.T) {
+	vars := map[string]string{
+		"ATOLL_DATABASE_URL": "postgres://db/atoll",
+		"ATOLL_WARD_ORIGIN":  "disc:///ward-http",
+		"ATOLL_PROVIDER":     "fly",
+		"ATOLL_FLY_APP":      "sandboxes",
+		"ATOLL_BACKEND_ID":   "eu",
+	}
+	if _, err := Load(nil, env(vars), io.Discard); err == nil || !strings.Contains(err.Error(), "discovery.enabled") {
+		t.Fatalf("disc:/// without discovery: %v", err)
+	}
+	vars["ATOLL_DISCOVERY_ENABLED"] = "true"
+	vars["ATOLL_DISCOVERY_ADDRESS"] = "atoll:9148"
+	if cfg, err := Load(nil, env(vars), io.Discard); err != nil || !cfg.Discovery.Enabled {
+		t.Fatal(err)
+	}
+	vars["ATOLL_IDENTITY_ENABLED"] = "true"
+	if _, err := Load(nil, env(vars), io.Discard); err == nil || !strings.Contains(err.Error(), "identity.cert_file") {
+		t.Fatalf("identity without files: %v", err)
+	}
+}

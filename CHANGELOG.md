@@ -6,6 +6,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+Released as `v0.4.0`.
+
+### Added
+
+- `[discovery]` registers the lease API in Consul as `atoll` while it is ready, and `ward_origin = "disc:///ward-http"` reaches Ward's instances by name.
+- `[identity]`: the API serves mutual TLS with atoll's seal/workload identity and learns the calling service, and atoll calls Ward with it, adding a service token when it has a secret.
+- Calls to Ward get a client span, retries, a breaker and a deadline per attempt.
+- Require ward v0.15.0, seal v0.8.0, disc v0.5.0, disc/consul v0.5.0 and obs/oteltrans v0.3.0.
+
 ## [0.3.0] - 2026-12-16
 
 Released as `v0.3.0`.
