@@ -208,6 +208,17 @@ func TestRecovery(t *testing.T) {
 	if err = s.Record(ctx, a.Session, "late"); !errors.Is(err, ErrStale) {
 		t.Fatal(err)
 	}
+	// Another member of the tenant cannot stop alice's lease, and an
+	// unknown lease is denied rather than stopped silently.
+	if err = s.Stop(ctx, "bob", one.ID); !errors.Is(err, authz.ErrDenied) {
+		t.Fatal(err)
+	}
+	if err = s.Stop(ctx, "alice", uuid.NewV7().String()); !errors.Is(err, authz.ErrDenied) {
+		t.Fatal(err)
+	}
+	if l, err := s.Get(ctx, "alice", one.ID); err != nil || l.Desired != "running" {
+		t.Fatal(l, err)
+	}
 	if err = s.Stop(ctx, "alice", one.ID); err != nil {
 		t.Fatal(err)
 	}

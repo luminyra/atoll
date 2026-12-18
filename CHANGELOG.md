@@ -10,6 +10,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Dockerfile`, which builds atoll from the Luminyra workspace root against the libraries of go.work, as the local platform of quay's `examples/platform` does.
 
+### Fixed
+
+- **Security:** `Stop` checks the owner and stops the lease in one statement scoped to the tenant, the actor and the backend, instead of checking first and then updating the lease by id alone.
+- A lease id in the path that is not a canonical UUID is a 400, not a database error answered with 503.
+- Startup errors keep their cause, with the database URL and password and the provider key redacted, instead of only "database unavailable" or "configuration or migration failed".
+
+### Changed
+
+- A missing lease is reported inside the package by its own error and becomes `authz.ErrDenied` only at `Get` and `Stop`, as before.
+
 ## [0.4.0] - 2026-12-16
 
 Released as `v0.4.0`.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"uuid"
 
 	"github.com/luminyra/isle"
 	"github.com/luminyra/trans"
@@ -33,16 +34,43 @@ func (s *Service) Handler() http.Handler {
 	serve("POST /v1/leases", func(r *http.Request, t string) (any, error) {
 		return s.Apply(r.Context(), t, r.Header.Get("Idempotency-Key"))
 	})
-	serve("GET /v1/leases/{id}", func(r *http.Request, t string) (any, error) { return s.Get(r.Context(), t, r.PathValue("id")) })
-	serve("DELETE /v1/leases/{id}", func(r *http.Request, t string) (any, error) { return nil, s.Stop(r.Context(), t, r.PathValue("id")) })
+	serve("GET /v1/leases/{id}", func(r *http.Request, t string) (any, error) {
+		id, err := leaseID(r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Get(r.Context(), t, id)
+	})
+	serve("DELETE /v1/leases/{id}", func(r *http.Request, t string) (any, error) {
+		id, err := leaseID(r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Stop(r.Context(), t, id)
+	})
 	serve("POST /v1/leases/{id}/exec", func(r *http.Request, t string) (any, error) {
+		id, err := leaseID(r)
+		if err != nil {
+			return nil, err
+		}
 		var in struct{ Command string }
 		if json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16384)).Decode(&in) != nil || in.Command == "" {
 			return nil, isle.ErrInvalid
 		}
-		return s.Exec(r.Context(), t, r.PathValue("id"), in.Command)
+		return s.Exec(r.Context(), t, id, in.Command)
 	})
 	return trans.Chain(mux, trans.Recover(nil))
+}
+
+// leaseID returns the lease id of the path, which must be a UUID in its
+// canonical form, so that a malformed id is a bad request rather than a
+// database error.
+func leaseID(r *http.Request) (string, error) {
+	id := r.PathValue("id")
+	if u, err := uuid.Parse(id); err != nil || u.String() != id {
+		return "", isle.ErrInvalid
+	}
+	return id, nil
 }
 
 // statusOf returns the HTTP status of a failed request.

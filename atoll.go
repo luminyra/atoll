@@ -23,6 +23,11 @@ var (
 	ErrStale   = errors.New("atoll: lease or session no longer current")
 )
 
+// errNotFound reports that no lease row matched. Callers outside the
+// package see authz.ErrDenied instead, so that a lease of another tenant
+// and a missing lease look the same.
+var errNotFound = errors.New("atoll: lease not found")
+
 type Authority interface {
 	Check(context.Context, string, authz.Check) (authz.Decision, error)
 }
@@ -62,7 +67,7 @@ const columns = "id,request,template,desired,actual,external_id,expires,generati
 func scan(row interface{ Scan(...any) error }) (l Lease, err error) {
 	err = row.Scan(&l.ID, &l.Request, &l.Template, &l.Desired, &l.Actual, &l.External, &l.Expires, &l.Generation, &l.Result, &l.Backend, &l.Revision, &l.Checks, &l.CheckedAt, &l.RetryAt, &l.Failure)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = authz.ErrDenied
+		err = errNotFound
 	}
 	return
 }
@@ -141,7 +146,7 @@ func (s *Service) Apply(ctx context.Context, token, key string) (l Lease, err er
 			}
 			return nil
 		}
-		if !errors.Is(err, authz.ErrDenied) {
+		if !errors.Is(err, errNotFound) {
 			return err
 		}
 		var count int
@@ -164,13 +169,27 @@ func (s *Service) Get(ctx context.Context, token, id string) (Lease, error) {
 	if err != nil {
 		return Lease{}, err
 	}
-	return scan(s.db.Pool().QueryRowContext(ctx, "SELECT "+columns+" FROM leases WHERE id=$1 AND tenant=$2 AND actor=$3 AND backend=$4", id, tenant, d.Actor.User, s.backend))
+	l, err := scan(s.db.Pool().QueryRowContext(ctx, "SELECT "+columns+" FROM leases WHERE id=$1 AND tenant=$2 AND actor=$3 AND backend=$4", id, tenant, d.Actor.User, s.backend))
+	if errors.Is(err, errNotFound) {
+		err = authz.ErrDenied
+	}
+	return l, err
 }
 
 func (s *Service) Stop(ctx context.Context, token, id string) error {
-	if _, err := s.Get(ctx, token, id); err != nil {
+	tenant, d, err := s.actor(ctx, token)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Pool().ExecContext(ctx, "UPDATE leases SET desired='gone' WHERE id=$1", id)
-	return err
+	// One statement both checks the owner and stops the lease.
+	res, err := s.db.Pool().ExecContext(ctx, "UPDATE leases SET desired='gone' WHERE id=$1 AND tenant=$2 AND actor=$3 AND backend=$4", id, tenant, d.Actor.User, s.backend)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return authz.ErrDenied
+	}
+	return nil
 }

@@ -104,7 +104,7 @@ func Review(ctx context.Context, args []string, o Options, fn func(atoll.Reviewe
 	}
 	reviewer, err := atoll.OpenReviewer(ctx, db, p, cfg.BackendID)
 	if err != nil {
-		return errors.New("cannot open reviewer for this backend")
+		return redact("cannot open reviewer for this backend", err, cfg)
 	}
 	return fn(reviewer, db)
 }
@@ -116,12 +116,12 @@ func output(o Options) io.Writer {
 	return o.Log
 }
 
-// open opens the database. The error does not repeat the cause, which may
-// name the connection URL.
+// open opens the database. The error keeps the cause without the
+// connection URL or password.
 func open(cfg Config, hook cask.Hook) (*cask.DB, error) {
 	db, err := cask.Open("pgx", cfg.Database, cask.Config{Dialect: cask.Postgres, Hook: hook})
 	if err != nil {
-		return nil, errors.New("database unavailable")
+		return nil, redact("database unavailable", err, cfg)
 	}
 	return db, nil
 }
@@ -257,7 +257,7 @@ func newService(c *ioc.Container) (*Service, error) {
 			return err
 		}
 		if err != nil {
-			return errors.New("configuration or migration failed")
+			return redact("configuration or migration failed", err, cfg)
 		}
 		// Each reconcile run is a trace of its own.
 		scheduler.Add(oteltick.Job(ins, s.Job(cfg.Leases.Reconcile)))
