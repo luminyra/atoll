@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/luminyra/cask v0.5.0
-	github.com/luminyra/codec v0.5.0
+	github.com/luminyra/codec v0.5.1
 	github.com/luminyra/conf v0.5.0
 	github.com/luminyra/crew v0.3.0
 	github.com/luminyra/disc v0.5.0
@@ -14,17 +14,17 @@ require (
 	github.com/luminyra/isle v0.2.0
 	github.com/luminyra/isle/opensandbox v0.1.0
 	github.com/luminyra/obs/otelcask v0.1.2
-	github.com/luminyra/obs/otelresil v0.2.0
+	github.com/luminyra/obs/otelresil v0.3.0
 	github.com/luminyra/obs/oteltick v0.1.0
-	github.com/luminyra/obs/oteltrans v0.3.0
-	github.com/luminyra/obs/telemetry v0.7.0
+	github.com/luminyra/obs/oteltrans v0.3.1
+	github.com/luminyra/obs/telemetry v0.8.0
 	github.com/luminyra/seal v0.8.0
 	github.com/luminyra/sl v0.7.0
 	github.com/luminyra/srv v0.7.0
 	github.com/luminyra/tick v0.3.0
 	github.com/luminyra/tide v0.3.0
 	github.com/luminyra/trans v0.6.0
-	github.com/luminyra/veto v0.3.1
+	github.com/luminyra/veto v0.3.2
 	github.com/luminyra/ward v0.15.0
 )
 
@@ -45,10 +45,10 @@ require (
 	github.com/luminyra/dove v0.5.0 // indirect
 	github.com/luminyra/errs v0.2.0 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
-	github.com/luminyra/memo v0.7.0 // indirect
+	github.com/luminyra/memo v0.8.0 // indirect
 	github.com/luminyra/mint v0.2.0 // indirect
 	github.com/luminyra/obs v0.1.3 // indirect
-	github.com/luminyra/resil v0.6.1 // indirect
+	github.com/luminyra/resil v0.6.2 // indirect
 	github.com/luminyra/rx v0.3.0 // indirect
 	github.com/luminyra/trans/rest v0.5.0 // indirect
 	github.com/luminyra/trans/rpc v0.6.0 // indirect
