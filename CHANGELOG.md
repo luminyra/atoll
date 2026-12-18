@@ -6,6 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- On startup, srv v0.8.1 validates `[lifecycle]` (`LIFECYCLE_*`): when `drain_delay` plus `withdraw_timeout` is not less than `shutdown_timeout` (30s by default), atoll exits with a usage error instead of starting with a shutdown that cannot fit its budget. With `[discovery]` announcing and no `withdraw_timeout`, the announce timeout, or 5s, counts as `withdraw_timeout`.
+- `atoll version`, and the version atoll reports, come from `srv.Version`: a binary built without a module version reports its VCS revision, with `+dirty` for a modified working tree, instead of `devel`.
+- A panic in a lifecycle component, a dependency check or an ioc service is logged as `conc: task panicked: <value>` with its stack instead of `panic: <value>` (srv v0.8.1, ioc v0.3.1, conc v0.5.0).
+- Built against the latest Luminyra libraries: disc v0.5.1 and disc/consul v0.5.1 release their retry timers as soon as they stop. Requires srv v0.8.1, ioc v0.3.1, cask v0.6.0, crew v0.3.1, tide v0.3.1, resil v0.7.0, trans/rpc v0.7.0 and trans/ws v0.5.1; trans stays at v0.6.0 (with trans/rest v0.5.0) until obs/oteltrans is released for trans v0.7.0.
+
 ## [0.5.0] - 2026-12-18
 
 Released as `v0.5.0`.

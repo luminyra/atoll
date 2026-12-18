@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
 	"strconv"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -38,7 +37,7 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 	if len(args) > 0 {
 		command = args[0]
 	}
-	o := app.Options{Version: version(), Lookup: lookup}
+	o := app.Options{Version: srv.Version(), Lookup: lookup}
 	switch command {
 	case "review":
 		return app.Review(ctx, args[1:], o, func(r atoll.Reviewer, _ *cask.DB) error {
@@ -71,18 +70,11 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 		_, err := fmt.Fprintln(stdout, "configuration ok")
 		return err
 	case "version":
-		_, err := fmt.Fprintln(stdout, version())
+		_, err := fmt.Fprintln(stdout, srv.Version())
 		return err
 	}
 	if command != "" && command[0] != '-' {
 		return srv.UsageError(errors.New(usage))
 	}
 	return app.Run(ctx, args, o)
-}
-
-func version() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return info.Main.Version
-	}
-	return "devel"
 }

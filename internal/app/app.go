@@ -222,7 +222,10 @@ func newService(c *ioc.Container) (*Service, error) {
 		// The announcer withdraws atoll before the API drains.
 		life.WithdrawTimeout = cmp.Or(cfg.Discovery.Announce.Timeout, 5*time.Second)
 	}
-	lifecycle := srv.New(life)
+	lifecycle, err := srv.New(life)
+	if err != nil {
+		return nil, srv.UsageError(err)
+	}
 	lifecycle.Check("postgres", db.Ping)
 
 	addrs := map[string]func() net.Addr{}
