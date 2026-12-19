@@ -21,6 +21,8 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c86
 
 COPY --from=build /out/atoll /atoll
 USER 65532:65532
-EXPOSE 8080/tcp 9100/tcp
+# The defaults listen on loopback only; set ATOLL_ADDR=0.0.0.0:9148 and
+# ATOLL_INTERNAL_ADDR=0.0.0.0:9149 (or addr in the config file) to publish them.
+EXPOSE 9148/tcp 9149/tcp
 ENTRYPOINT ["/atoll"]
 CMD ["-config", "/etc/atoll/atoll.toml"]
