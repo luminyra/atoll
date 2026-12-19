@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-19
+
+Released as `v0.6.1`.
+
 ### Fixed
 
 - The image exposes 9148 and 9149, the ports atoll listens on, instead of 8080 and 9100.
