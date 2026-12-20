@@ -26,6 +26,7 @@ require (
 	github.com/luminyra/trans v0.7.0
 	github.com/luminyra/veto v0.3.2
 	github.com/luminyra/ward v0.15.0
+	github.com/luminyra/writ v0.3.0
 )
 
 require (

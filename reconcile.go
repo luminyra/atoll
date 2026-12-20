@@ -14,6 +14,8 @@ func (s *Service) Job(interval time.Duration) tick.Job {
 	return tick.Job{Name: "atoll.reconcile", Schedule: tick.Every(interval), Run: s.Sweep}
 }
 
+// Sweep reconciles every lease of the backend that is not gone and not
+// waiting for its next lookup, each in a Reconcile of its own.
 func (s *Service) Sweep(ctx context.Context) error {
 	rows, err := s.db.Pool().QueryContext(ctx, "SELECT id FROM leases WHERE actual<>'gone' AND backend=$1 AND (retry_at IS NULL OR retry_at<=now()) ORDER BY expires", s.backend)
 	if err != nil {
@@ -33,16 +35,29 @@ func (s *Service) Sweep(ctx context.Context) error {
 	}
 	var failures []error
 	for _, id := range ids {
-		if err := s.step(ctx, id); err != nil {
+		if _, err := s.cmd().reconcile.Handle(ctx, reconcileLease{ID: id}); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func (s *Service) step(ctx context.Context, id string) error {
-	pool := s.db.Pool()
-	l, err := scan(pool.QueryRowContext(ctx, `UPDATE leases SET desired=CASE WHEN expires<=now() THEN 'gone' ELSE desired END WHERE id=$1 RETURNING `+columns, id))
+// reconcileLease is the input of Reconcile.
+type reconcileLease struct{ ID string }
+
+// reconcile moves one lease towards its desired state: it asks the
+// provider, outside any transaction, and records what it learned with a
+// transition, which changes the lease only if it is still in the state
+// reconcile read.
+type reconcile struct{ s *Service }
+
+func (h reconcile) Handle(ctx context.Context, in reconcileLease) (struct{}, error) {
+	return struct{}{}, h.step(ctx, in.ID)
+}
+
+func (h reconcile) step(ctx context.Context, id string) error {
+	s, c := h.s, h.s.cmd()
+	l, err := c.expire.Handle(ctx, expireLease{ID: id})
 	if err != nil || l.Actual == "gone" {
 		return err
 	}
@@ -55,19 +70,16 @@ func (s *Service) step(ctx context.Context, id string) error {
 	case "queued":
 		if l.Revision != s.revision && l.Desired != "gone" {
 			// Only the current controller may retire superseded queued work.
-			_, err := pool.ExecContext(ctx, "UPDATE leases SET actual='gone',desired='gone' WHERE id=$1 AND actual='queued' AND EXISTS(SELECT 1 FROM controller_binding WHERE backend=$2 AND revision=$3)", id, s.backend, s.revision)
+			_, err := c.retire.Handle(ctx, retireLease{ID: id, Superseded: true})
 			return err
 		}
 		if l.Desired == "gone" {
-			_, err := pool.ExecContext(ctx, "UPDATE leases SET actual='gone',desired='gone' WHERE id=$1 AND actual='queued'", id)
+			_, err := c.retire.Handle(ctx, retireLease{ID: id})
 			return err
 		}
 		// Persist uncertainty before dispatch. Recovery only searches, never creates again.
-		res, err := pool.ExecContext(ctx, "UPDATE leases SET actual='uncertain' WHERE id=$1 AND actual='queued' AND desired='running' AND expires>now() AND EXISTS(SELECT 1 FROM controller_binding WHERE backend=$2 AND revision=$3)", id, s.backend, s.revision)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
+		claimed, err := c.claim.Handle(ctx, claimLease{ID: id})
+		if err != nil || !claimed {
 			return err
 		}
 		spec := s.c.Template
@@ -76,7 +88,7 @@ func (s *Service) step(ctx context.Context, id string) error {
 		created, err := p.Create(ctx, spec)
 		if err != nil {
 			if errors.Is(err, isle.ErrInvalid) || errors.Is(err, isle.ErrDenied) || errors.Is(err, isle.ErrUnsupported) {
-				_, e := pool.ExecContext(ctx, "UPDATE leases SET actual='gone',desired='gone' WHERE id=$1 AND actual='uncertain'", id)
+				_, e := c.abandon.Handle(ctx, abandonLease{ID: id})
 				return errors.Join(err, e)
 			}
 			return err
@@ -84,23 +96,23 @@ func (s *Service) step(ctx context.Context, id string) error {
 		x = created
 	case "uncertain":
 		x, err = p.FindByRequest(ctx, l.ID)
-		if err != nil {
-			return s.deferLookup(ctx, l, err)
+		if err == nil && (x.ID == "" || x.Request != l.ID) {
+			err = isle.ErrUnknown
 		}
-		if x.ID == "" || x.Request != l.ID {
-			return s.deferLookup(ctx, l, isle.ErrUnknown)
+		if err != nil {
+			_, e := c.deferLookup.Handle(ctx, deferLookup{Lease: l, Cause: err})
+			return errors.Join(err, e)
 		}
 	default:
 		if l.Desired == "gone" {
-			return s.destroy(ctx, l)
+			return h.destroy(ctx, l)
 		}
 		x, err = p.Get(ctx, l.External)
 		if errors.Is(err, isle.ErrMissing) {
-			_, err = pool.ExecContext(ctx, "UPDATE leases SET desired='gone' WHERE id=$1", id)
-			if err != nil {
+			if _, err := c.markMissing.Handle(ctx, markMissing{ID: id}); err != nil {
 				return err
 			}
-			return s.destroy(ctx, l)
+			return h.destroy(ctx, l)
 		}
 		if err != nil {
 			return err
@@ -109,18 +121,14 @@ func (s *Service) step(ctx context.Context, id string) error {
 	if x.ID == "" || x.Request != id || l.External != "" && x.ID != l.External {
 		return isle.ErrUnknown
 	}
-	state := "starting"
-	if x.State == "running" {
-		state = "running"
-	}
-	if x.State == "failed" || x.State == "terminated" || x.State == "stopped" {
-		state = "failed"
-	}
-	_, err = pool.ExecContext(ctx, `UPDATE leases SET actual=$2,external_id=$3,retry_at=NULL,failure='',desired=CASE WHEN $2='failed' THEN 'gone' ELSE desired END WHERE id=$1 AND actual<>'gone' AND (external_id='' OR external_id=$3)`, id, state, x.ID)
+	_, err = c.observe.Handle(ctx, observeLease{ID: id, Instance: x})
 	return err
 }
 
-func (s *Service) destroy(ctx context.Context, l Lease) error {
+// destroy closes the lease's Crew session and deletes its sandbox, then
+// releases the lease once the provider confirms the sandbox is gone.
+func (h reconcile) destroy(ctx context.Context, l Lease) error {
+	s := h.s
 	if l.Generation > 0 {
 		if s.c.Crew == nil {
 			return ErrStale
@@ -145,6 +153,6 @@ func (s *Service) destroy(ctx context.Context, l Lease) error {
 	if _, err := p.Get(ctx, l.External); !errors.Is(err, isle.ErrMissing) {
 		return isle.ErrUnknown
 	}
-	_, err := s.db.Pool().ExecContext(ctx, "UPDATE leases SET actual='gone' WHERE id=$1 AND desired='gone'", l.ID)
+	_, err := s.cmd().release.Handle(ctx, releaseLease{ID: l.ID})
 	return err
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/luminyra/tick"
 	"github.com/luminyra/tide"
 	"github.com/luminyra/ward/authz"
+	"github.com/luminyra/writ"
 )
 
 func database(t *testing.T) *cask.DB {
@@ -151,6 +152,8 @@ func TestRecovery(t *testing.T) {
 	ctx := t.Context()
 	p := &lost{fail: true}
 	db, c := setup(t, p)
+	var seen operations
+	c.Layers = []writ.Layer{seen.middleware()}
 	s, err := New(ctx, db, c)
 	if err != nil {
 		t.Fatal(err)
@@ -240,6 +243,13 @@ func TestRecovery(t *testing.T) {
 	}
 	if _, err = s.Apply(ctx, "bob", "q"); err != nil {
 		t.Fatal(err)
+	}
+	// Every use case and transition ran through Config.Layers.
+	for _, op := range []string{"controller.Bind", "leases.Apply", "leases.Get", "leases.Stop", "leases.Reconcile", "leases.Expire",
+		"leases.Claim", "leases.Observe", "leases.Release", "sessions.Attach", "sessions.Record"} {
+		if !seen.has(op) {
+			t.Errorf("%s did not run through the layers", op)
+		}
 	}
 }
 
