@@ -39,16 +39,12 @@ type Config struct {
 	// BackendID distinguishes clusters or accounts that share the same
 	// provider endpoint.
 	BackendID string `toml:"backend_id" env:"BACKEND_ID" required:"true" usage:"ID of the provider cluster or account"`
-	// Provider is the sandbox provider: fly or opensandbox.
-	Provider string `toml:"provider" env:"PROVIDER" required:"true" usage:"sandbox provider: fly or opensandbox"`
+	// Provider is the sandbox provider; opensandbox is the only one.
+	Provider string `toml:"provider" env:"PROVIDER" required:"true" usage:"sandbox provider: opensandbox"`
 	// ProviderKey is the provider's API key or token.
 	ProviderKey string `toml:"provider_key" env:"PROVIDER_KEY" secret:"true" usage:"provider API key"`
 	// Origin is the OpenSandbox server's origin.
 	Origin string `toml:"origin" env:"ORIGIN" usage:"OpenSandbox origin"`
-	// FlyAPI is the Fly Machines API origin.
-	FlyAPI string `toml:"fly_api" env:"FLY_API" default:"https://api.machines.dev" usage:"Fly Machines API origin"`
-	// FlyApp is the Fly app that runs the machines.
-	FlyApp string `toml:"fly_app" env:"FLY_APP" usage:"Fly app of the machines"`
 	// Template and Image name the template that every lease runs. Serving
 	// requires them; the review commands do not.
 	Template  string          `toml:"template" env:"TEMPLATE" usage:"template name; required to serve"`
@@ -90,8 +86,7 @@ type Internal struct {
 // and Ward's origin, without reporting secret values.
 func (c Config) Validate() error {
 	return veto.All(
-		veto.Field("provider", c.Provider, veto.OneOf("fly", "opensandbox")),
-		veto.When(c.Provider == "fly", veto.Field("fly_app", c.FlyApp, veto.Required)),
+		veto.Field("provider", c.Provider, veto.OneOf("opensandbox")),
 		veto.When(c.Provider == "opensandbox", veto.Field("origin", c.Origin, veto.Required)),
 		veto.Field("ward_origin", c.WardOrigin, func(s string) error {
 			if _, ok := disc.Target(s); ok {
@@ -115,9 +110,6 @@ func (c Config) Validate() error {
 
 // provider returns the configured sandbox provider.
 func (c Config) provider() (isle.Provider, error) {
-	if c.Provider == "fly" {
-		return isle.NewFly(c.FlyAPI, c.FlyApp, c.ProviderKey)
-	}
 	return opensandbox.New(c.Origin, c.ProviderKey)
 }
 

@@ -6,6 +6,31 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+Released as `v0.8.0`. The schema is unchanged.
+
+### Removed
+
+- **Breaking:** the `fly` provider is removed; OpenSandbox is the only provider. A configuration with `provider = "fly"` (`ATOLL_PROVIDER=fly`) now fails at startup, and so does a TOML file that still sets `fly_api` or `fly_app`; `ATOLL_FLY_API` and `ATOLL_FLY_APP` are no longer read. The `provider` key stays and must be `opensandbox`. Release or abandon any active Fly leases before switching, since mismatched active backends block startup.
+
+### Changed
+
+- A caller over its Ward request budget (`authz.ErrRateLimited`) is answered with 429 instead of 503.
+- Lease observation compares sandbox states with the isle `State` constants.
+- Requires the latest Luminyra releases, including isle v0.4.0 and isle/opensandbox v0.2.1.
+
+### Fixed
+
+- crew v0.3.2: a worker whose handler ignores its context no longer hangs `Run`, and commands no longer starve behind more than 100 that an executor cannot take.
+- tide v0.4.0: `Engine.Sweep` walks due processes with a cursor, so failing transitions no longer hide deadlines and lease expiries behind them.
+- isle/opensandbox v0.2.1: a failing command returns an `*isle.CommandError` with its exit code and output, `ErrUnknown` wraps its cause, and `Pausing`/`Stopping` map to `paused`/`stopped`.
+- ward v0.19.0 `authz` client: returns `ErrRateLimited` for Ward's 429 and drains response bodies so connections are reused.
+- seal v0.9.1: `workload` accepts the `Bearer` scheme in any case, and a JWKS with a duplicate `kid` ignores only that key.
+- cask v0.7.0: batch inserts no longer roll back when the database returns a key spelled differently from the one written.
+- conc v0.5.1: a task panicking with an uncomparable value no longer crashes a `JoinErrors` group.
+- codec v0.6.0: TOML decoding of the configuration file is bounded by an allocation budget.
+
 ## [0.7.1] - 2026-12-20
 
 Released as `v0.7.1`.

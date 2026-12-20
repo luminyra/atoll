@@ -17,9 +17,9 @@ func TestLoadKeepsTheEnvironmentNamesAndDefaults(t *testing.T) {
 	lookup := env(map[string]string{
 		"ATOLL_DATABASE_URL": "postgres://atoll:hunter2@db/atoll",
 		"ATOLL_WARD_ORIGIN":  "https://ward.example",
-		"ATOLL_PROVIDER":     "fly",
-		"ATOLL_FLY_APP":      "sandboxes",
-		"ATOLL_PROVIDER_KEY": "fly-token",
+		"ATOLL_PROVIDER":     "opensandbox",
+		"ATOLL_ORIGIN":       "https://sandbox.example",
+		"ATOLL_PROVIDER_KEY": "sandbox-token",
 		"ATOLL_BACKEND_ID":   "eu",
 		"ATOLL_TEMPLATE":     "python@3",
 		"ATOLL_IMAGE":        "registry.example/python:3",
@@ -30,7 +30,7 @@ func TestLoadKeepsTheEnvironmentNamesAndDefaults(t *testing.T) {
 	}
 	// The values the command used to hard-code.
 	if cfg.Addr != "127.0.0.1:9148" || cfg.CPU != 1 || cfg.MemoryMiB != 256 || cfg.Leases.Limit != 1 ||
-		cfg.Leases.TTL != 15*time.Minute || cfg.Leases.Reconcile != 2*time.Second || cfg.FlyAPI != "https://api.machines.dev" {
+		cfg.Leases.TTL != 15*time.Minute || cfg.Leases.Reconcile != 2*time.Second {
 		t.Fatalf("unexpected defaults %+v", cfg)
 	}
 	if _, err := cfg.provider(); err != nil {
@@ -38,7 +38,7 @@ func TestLoadKeepsTheEnvironmentNamesAndDefaults(t *testing.T) {
 	}
 	var log bytes.Buffer
 	slog.New(slog.NewJSONHandler(&log, nil)).Info("config", slog.Any("config", Program(lookup, io.Discard).Redact(cfg)))
-	for _, secret := range []string{"fly-token", "hunter2"} {
+	for _, secret := range []string{"sandbox-token", "hunter2"} {
 		if strings.Contains(log.String(), secret) {
 			t.Fatalf("secret logged: %s", log.String())
 		}
@@ -60,6 +60,17 @@ func TestLoadRejectsInvalidSettings(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsTheRemovedFlyProvider(t *testing.T) {
+	_, err := Load(nil, env(map[string]string{
+		"ATOLL_DATABASE_URL": "postgres://db/atoll",
+		"ATOLL_PROVIDER":     "fly",
+		"ATOLL_BACKEND_ID":   "eu",
+	}), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "provider") {
+		t.Fatalf("provider fly: %v", err)
+	}
+}
+
 func TestRunRequiresTheServingSettings(t *testing.T) {
 	err := Run(t.Context(), nil, Options{Log: io.Discard, Lookup: env(map[string]string{
 		"ATOLL_DATABASE_URL": "postgres://db/atoll",
@@ -78,8 +89,8 @@ func TestLoadReachesWardByName(t *testing.T) {
 	vars := map[string]string{
 		"ATOLL_DATABASE_URL": "postgres://db/atoll",
 		"ATOLL_WARD_ORIGIN":  "disc:///ward-http",
-		"ATOLL_PROVIDER":     "fly",
-		"ATOLL_FLY_APP":      "sandboxes",
+		"ATOLL_PROVIDER":     "opensandbox",
+		"ATOLL_ORIGIN":       "https://sandbox.example",
 		"ATOLL_BACKEND_ID":   "eu",
 	}
 	if _, err := Load(nil, env(vars), io.Discard); err == nil || !strings.Contains(err.Error(), "discovery.enabled") {

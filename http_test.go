@@ -72,3 +72,12 @@ func TestLeaseID(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusOfWardRateLimit(t *testing.T) {
+	if got := statusOf(authz.ErrRateLimited); got != http.StatusTooManyRequests {
+		t.Errorf("statusOf(ErrRateLimited) = %d, want 429", got)
+	}
+	if got := statusOf(authz.ErrUnavailable); got != http.StatusServiceUnavailable {
+		t.Errorf("statusOf(ErrUnavailable) = %d, want 503", got)
+	}
+}

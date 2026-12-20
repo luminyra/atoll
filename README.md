@@ -25,16 +25,16 @@ Ward HTTP decisions backed by live role tables and simulated login identities. T
 reads back atoll. The test reconstructs the service, shortens the database
 lease to one second and checks for provider absence and a free slot.
 Scripts remove temporary service data and the PostgreSQL container. See Isle
-for cleanup after interruption. Fly and a deployed Worker are not exercised.
+for cleanup after interruption. A deployed Worker is not exercised.
 
 <p align="center"><a href="https://images.luminyra.dev/luminyra/github/atoll/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/atoll/demo.webp" alt="Twelve applicants compete for one sandbox lease. After a failed deletion the slot remains reserved. Once the provider confirms the instance is gone, the next applicant can use it." width="760"></a></p>
 
 ## Configuration and example
 
 Run `go run ./cmd/atoll` with ATOLL_DATABASE_URL for a dedicated PostgreSQL
-database, ATOLL_WARD_ORIGIN, ATOLL_PROVIDER (opensandbox or fly),
+database, ATOLL_WARD_ORIGIN, ATOLL_PROVIDER=opensandbox (the only provider),
 ATOLL_PROVIDER_KEY, ATOLL_TEMPLATE (immutable revision), ATOLL_IMAGE,
-and either ATOLL_ORIGIN (OpenSandbox origin) or ATOLL_FLY_APP. The defaults
+and ATOLL_ORIGIN (OpenSandbox origin). The defaults
 allow one sandbox per app and organization or individual, one CPU, 256 MiB
 and 15 minutes; change them with ATOLL_LEASES_LIMIT, ATOLL_CPU,
 ATOLL_MEMORY_MIB and ATOLL_LEASES_TTL. The API listens on ATOLL_ADDR
@@ -90,7 +90,7 @@ state it was read in.
 ## Backends and recovery
 
 Cask applies `migrations/0001_init.sql` at startup. Built-in adapters bind a
-lease to the provider kind and endpoint, including the Fly app. Set a
+lease to the provider kind and endpoint. Set a
 stable ATOLL_BACKEND_ID for accounts or clusters sharing an endpoint.
 Custom providers must supply Config.BackendID or implement BackendID().
 Do not put secrets in these identifiers.

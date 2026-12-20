@@ -78,7 +78,7 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, authz.ErrDenied):
 		return http.StatusForbidden
-	case errors.Is(err, ErrQuota):
+	case errors.Is(err, ErrQuota), errors.Is(err, authz.ErrRateLimited):
 		return http.StatusTooManyRequests
 	case errors.Is(err, ErrStale):
 		return http.StatusConflict
