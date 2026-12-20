@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/luminyra/cask"
 	"github.com/luminyra/crew"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/tick"
@@ -15,26 +16,19 @@ func (s *Service) Job(interval time.Duration) tick.Job {
 }
 
 // Sweep reconciles every lease of the backend that is not gone and not
-// waiting for its next lookup, each in a Reconcile of its own.
+// waiting for its next lookup, each in a Reconcile of its own, one after
+// the other. It stops when ctx ends, with ctx's error and the failures so
+// far, leaving the rest to the next sweep.
 func (s *Service) Sweep(ctx context.Context) error {
-	rows, err := s.db.Pool().QueryContext(ctx, "SELECT id FROM leases WHERE actual<>'gone' AND backend=$1 AND (retry_at IS NULL OR retry_at<=now()) ORDER BY expires", s.backend)
+	ids, err := s.db.List[string](ctx, "SELECT id FROM leases WHERE actual<>'gone' AND backend=@backend AND (retry_at IS NULL OR retry_at<=now()) ORDER BY expires", cask.Args{"backend": s.backend})
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	var failures []error
 	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if _, err := s.cmd().reconcile.Handle(ctx, reconcileLease{ID: id}); err != nil {
 			failures = append(failures, err)
 		}

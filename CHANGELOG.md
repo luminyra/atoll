@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-20
+
+Released as `v0.7.1`.
+
+### Fixed
+
+- `Attach` returns a database failure as itself, a 5xx, instead of `ErrStale` (409); the Crew session it opened is still closed again.
+- `Sweep` stops reconciling once its context ends, returning the context's error with the failures so far, instead of calling the provider for every remaining lease.
+
 ## [0.7.0] - 2026-12-20
 
 Released as `v0.7.0`.

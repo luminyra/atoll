@@ -41,7 +41,7 @@ func (h postpone) Handle(ctx context.Context, in deferLookup) (struct{}, error) 
 		return struct{}{}, err
 	}
 	if n, e := res.RowsAffected(); e == nil && n == 1 && l.Checks+1 == ReviewThreshold {
-		slog.WarnContext(ctx, "atoll lease requires review", "lease", l.ID, "reason", reason)
+		slog.WarnContext(ctx, "atoll lease requires review", slog.String("lease", l.ID), slog.String("reason", reason))
 	}
 	return struct{}{}, nil
 }

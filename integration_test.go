@@ -208,6 +208,12 @@ func TestRecovery(t *testing.T) {
 	if err = s.Record(ctx, b.Session, "result"); err != nil {
 		t.Fatal(err)
 	}
+	// A database failure is itself, not a stale lease.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err = s.Attach(gone, one.ID, crew.Open{}); !errors.Is(err, context.Canceled) || errors.Is(err, ErrStale) {
+		t.Fatal(err)
+	}
 	if err = s.Record(ctx, a.Session, "late"); !errors.Is(err, ErrStale) {
 		t.Fatal(err)
 	}
@@ -250,6 +256,36 @@ func TestRecovery(t *testing.T) {
 		if !seen.has(op) {
 			t.Errorf("%s did not run through the layers", op)
 		}
+	}
+}
+
+// TestSweepStopsWhenCanceled: a sweep whose context ends reconciles no
+// further lease.
+func TestSweepStopsWhenCanceled(t *testing.T) {
+	p := &lost{fail: true}
+	db, c := setup(t, p)
+	c.Limit = 3
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var reconciles atomic.Int32
+	c.Layers = []writ.Layer{writ.Middleware(func(ctx context.Context, call writ.Call, next func(context.Context) error) error {
+		err := next(ctx)
+		if call.Operation == "leases.Reconcile" && reconciles.Add(1) == 1 {
+			cancel()
+		}
+		return err
+	})}
+	s, err := New(t.Context(), db, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := s.Apply(t.Context(), "alice", fmt.Sprint(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Sweep(ctx); !errors.Is(err, context.Canceled) || reconciles.Load() != 1 {
+		t.Fatalf("%d reconciles: %v", reconciles.Load(), err)
 	}
 }
 

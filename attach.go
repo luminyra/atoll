@@ -33,20 +33,30 @@ func (h attach) Handle(ctx context.Context, in attachSession) (crew.Opened, erro
 	}
 	db := s.db.Conn(ctx)
 	var live bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM leases WHERE id=$1 AND desired='running' AND actual='running' AND expires>now() AND backend=$2 AND revision=$3)", in.ID, s.backend, s.revision).Scan(&live); err != nil || !live {
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM leases WHERE id=$1 AND desired='running' AND actual='running' AND expires>now() AND backend=$2 AND revision=$3)", in.ID, s.backend, s.revision).Scan(&live); err != nil {
+		return crew.Opened{}, err
+	}
+	if !live {
 		return crew.Opened{}, ErrStale
 	}
 	o, err := s.c.Crew.Open(ctx, in.ID, in.Open)
 	if err != nil {
 		return o, err
 	}
+	// A lease that stopped meanwhile is stale; a database failure is
+	// itself, not a refusal. Either way the session closes again.
+	cause := ErrStale
 	res, err := db.ExecContext(ctx, `UPDATE leases SET generation=$2,result='' WHERE id=$1 AND desired='running' AND actual='running' AND expires>now() AND generation<$2`, in.ID, o.Session.Generation)
 	if err == nil {
-		if n, e := res.RowsAffected(); e == nil && n == 1 {
+		var n int64
+		if n, err = res.RowsAffected(); err == nil && n == 1 {
 			return o, nil
 		}
 	}
+	if err != nil {
+		cause = err
+	}
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return crew.Opened{}, errors.Join(ErrStale, s.c.Crew.Close(closeCtx, o.Session, "stale"))
+	return crew.Opened{}, errors.Join(cause, s.c.Crew.Close(closeCtx, o.Session, "stale"))
 }
