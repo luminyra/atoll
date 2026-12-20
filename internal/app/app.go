@@ -28,6 +28,8 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/tick"
 	"github.com/luminyra/ward/authz"
+	"github.com/luminyra/writ"
+	"github.com/luminyra/writ/otelwrit"
 )
 
 // Options are the parts of Run that a test or a main function chooses.
@@ -255,6 +257,8 @@ func newService(c *ioc.Container) (*Service, error) {
 			TTL:       cfg.Leases.TTL,
 			Ward:      ward,
 			Provider:  p,
+			// Each use case and transition gets a span and a duration.
+			Layers: []writ.Layer{otelwrit.Middleware(ins)},
 		})
 		if errors.Is(err, atoll.ErrBackend) {
 			return err

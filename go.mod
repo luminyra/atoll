@@ -27,6 +27,7 @@ require (
 	github.com/luminyra/veto v0.3.2
 	github.com/luminyra/ward v0.15.0
 	github.com/luminyra/writ v0.3.0
+	github.com/luminyra/writ/otelwrit v0.1.0
 )
 
 require (
