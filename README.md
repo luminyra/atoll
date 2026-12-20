@@ -75,6 +75,18 @@ active session and a result reference. Crew fences reconnects. Desired gone
 rejects results immediately. Sweep closes the session before deletion.
 The standalone controller does not expose a public Worker gateway.
 
+**Commands.** Every use case of Service (Apply, Get, Stop, Exec, Attach,
+Record, ResolveAbsent and the Reconcile of each lease in Sweep) and every
+transition of a lease (Expire, Retire, Claim, Abandon, Observe, DeferLookup,
+MarkMissing, Release, ConfirmAbsent) is a [writ](https://github.com/luminyra/writ)
+command named like `leases.Apply` or `leases.Claim`. Config.Layers wrap them
+all, outermost first; the standalone service passes `otelwrit.Middleware`, so
+each gets a span and `writ.call.duration`. Each use case writes one record to
+slog's default logger: debug on success, info when atoll refuses it with a
+4xx answer, error otherwise. Provider and Crew calls run outside
+transactions, and a transition changes a lease only while it is still in the
+state it was read in.
+
 ## Backends and recovery
 
 Cask applies `migrations/0001_init.sql` at startup. Built-in adapters bind a

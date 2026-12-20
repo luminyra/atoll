@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Config.Layers`: writ layers that wrap every use case and transition of the controller, outermost first, such as `otelwrit.Middleware`. The standalone service passes otelwrit's, so each gets a span and `writ.call.duration`.
+
+### Changed
+
+- The use cases of Service (`Apply`, `Get`, `Stop`, `Exec`, `Attach`, `Record`, `ResolveAbsent` and the per-lease reconcile of `Sweep`) and the transitions of a lease are commands and queries of writ v0.3.0, each in a file of its own, named like `leases.Apply` and `leases.Claim`. Their signatures, errors and the HTTP API are unchanged. Provider and Crew calls stay outside transactions; each transition is the guarded statement, or transaction, it was before.
+- Each use case logs one record through slog's default logger: debug on success, info when atoll refuses it (an error the HTTP API answers with a 4xx status), error otherwise. A reconcile that fails is therefore logged once per lease, besides the job's joined error.
+
 ## [0.6.1] - 2026-12-19
 
 Released as `v0.6.1`.
