@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+Released as `v0.7.0`.
+
 ### Added
 
 - `Config.Layers`: writ layers that wrap every use case and transition of the controller, outermost first, such as `otelwrit.Middleware`. The standalone service passes otelwrit's, so each gets a span and `writ.call.duration`.
