@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -16,8 +15,8 @@ import (
 	"time"
 	"uuid"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/luminyra/cask"
+	"github.com/luminyra/cask/casktest"
 	"github.com/luminyra/crew"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/isle/opensandbox"
@@ -27,42 +26,9 @@ import (
 	"github.com/luminyra/writ"
 )
 
-func database(t *testing.T) *cask.DB {
-	t.Helper()
-	dsn, err := url.Parse(os.Getenv("ATOLL_TEST_DATABASE_URL"))
-	if err != nil || dsn.Host == "" {
-		t.Fatal("use integration.sh")
-	}
-	open := func() *cask.DB {
-		db, err := cask.Open("pgx", cask.PoolConfig{URL: dsn.String()}, cask.Config{Dialect: cask.Postgres})
-		if err != nil {
-			t.Fatal("database")
-		}
-		t.Cleanup(func() { db.Close() })
-		return db
-	}
-	admin := open()
-	schema := "test_" + strings.ReplaceAll(uuid.NewV7().String(), "-", "")
-	if _, err := admin.Pool().Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Pool().Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error(err)
-		}
-	})
-	q := dsn.Query()
-	q.Set("search_path", schema)
-	dsn.RawQuery = q.Encode()
-	return open()
-}
-
 func setup(t *testing.T, p isle.Provider) (*cask.DB, Config) {
 	t.Helper()
-	iam := database(t)
-	if err := iam.Migrate(t.Context(), os.DirFS(os.Getenv("WARD_MIGRATIONS"))); err != nil {
-		t.Fatal(err)
-	}
+	iam := casktest.Open(t, "ATOLL_TEST_DATABASE_URL", os.DirFS(os.Getenv("WARD_MIGRATIONS")))
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := iam.Pool().Exec(q, args...); err != nil {
@@ -107,7 +73,7 @@ func setup(t *testing.T, p isle.Provider) (*cask.DB, Config) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return database(t), Config{BackendID: "demo", Ward: a, Provider: p, Crew: hub, TTL: time.Minute, Limit: 1, Template: isle.Spec{Template: "build", Image: "alpine:3.23", CPU: 1, MemoryMiB: 256}}
+	return casktest.Open(t, "ATOLL_TEST_DATABASE_URL", nil), Config{BackendID: "demo", Ward: a, Provider: p, Crew: hub, TTL: time.Minute, Limit: 1, Template: isle.Spec{Template: "build", Image: "alpine:3.23", CPU: 1, MemoryMiB: 256}}
 }
 
 type lost struct {
