@@ -2,11 +2,16 @@ package atoll
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/luminyra/errs"
+	"github.com/luminyra/isle"
+	"github.com/luminyra/trans"
 	"github.com/luminyra/ward/authz"
 )
 
@@ -44,6 +49,9 @@ func TestAdmission(t *testing.T) {
 		if w.Code != tc.want {
 			t.Fatalf("received %d, want %d", w.Code, tc.want)
 		}
+		if tc.token == "" && !strings.Contains(w.Body.String(), `"code":"UNAUTHENTICATED"`) {
+			t.Fatalf("answered %s", w.Body)
+		}
 	}
 }
 
@@ -73,11 +81,30 @@ func TestLeaseID(t *testing.T) {
 	}
 }
 
-func TestStatusOfWardRateLimit(t *testing.T) {
-	if got := statusOf(authz.ErrRateLimited); got != http.StatusTooManyRequests {
-		t.Errorf("statusOf(ErrRateLimited) = %d, want 429", got)
-	}
-	if got := statusOf(authz.ErrUnavailable); got != http.StatusServiceUnavailable {
-		t.Errorf("statusOf(ErrUnavailable) = %d, want 503", got)
+// The answer to an error is its status and that status's text: nothing of
+// the error itself, not even a public message it carries.
+func TestProblem(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   trans.Code
+	}{
+		{authz.ErrDenied, http.StatusForbidden, trans.PermissionDenied},
+		{ErrQuota, http.StatusTooManyRequests, trans.ResourceExhausted},
+		{authz.ErrRateLimited, http.StatusTooManyRequests, trans.ResourceExhausted},
+		{ErrStale, http.StatusConflict, trans.Aborted},
+		{isle.ErrInvalid, http.StatusBadRequest, trans.InvalidArgument},
+		{isle.ErrUnsupported, http.StatusBadRequest, trans.InvalidArgument},
+		{authz.ErrUnavailable, http.StatusServiceUnavailable, trans.Unavailable},
+		{context.DeadlineExceeded, http.StatusServiceUnavailable, trans.Unavailable},
+	} {
+		err := problem(errs.Wrap(tc.err, "step", errs.Public.Attr("a lower layer's message")))
+		want := &trans.Problem{Status: tc.status, Code: tc.code, Message: http.StatusText(tc.status)}
+		if got := trans.Public(err); !reflect.DeepEqual(got, want) {
+			t.Errorf("%v: answered %+v, want %+v", tc.err, got, want)
+		}
+		if !errors.Is(err, tc.err) {
+			t.Errorf("%v is not in the chain for the log", tc.err)
+		}
 	}
 }

@@ -3,10 +3,10 @@ package atoll
 import (
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 
 	"github.com/luminyra/crew"
+	"github.com/luminyra/trans"
 	"github.com/luminyra/writ"
 )
 
@@ -131,5 +131,5 @@ func (s *Service) authorize() writ.Middleware {
 // token, a full quota or a stale lease, rather than a failure, for
 // writ.Log: an error the HTTP API answers with a 4xx status.
 func refused(err error) bool {
-	return statusOf(err) < http.StatusInternalServerError
+	return codeOf(err) != trans.Unavailable
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/luminyra/errs"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/ward/authz"
@@ -21,11 +22,11 @@ func (s *Service) Handler() http.Handler {
 		mux.Handle(pattern, trans.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !ok || token == "" {
-				return statusError{http.StatusUnauthorized, nil}
+				return errs.New("no bearer token", trans.Status(trans.Unauthenticated))
 			}
 			result, err := fn(r, token)
 			if err != nil {
-				return statusError{statusOf(err), err}
+				return problem(err)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			return json.NewEncoder(w).Encode(result)
@@ -73,49 +74,26 @@ func leaseID(r *http.Request) (string, error) {
 	return id, nil
 }
 
-// statusOf returns the HTTP status of a failed request.
-func statusOf(err error) int {
+// problem gives err the code of its answer and that status's text as the
+// public message, nothing of err itself, which stays in the chain for the
+// log.
+func problem(err error) error {
+	code := codeOf(err)
+	text := http.StatusText(code.HTTPStatus())
+	return errs.Wrap(err, text, trans.Status(code), errs.Public.Attr(text))
+}
+
+func codeOf(err error) trans.Code {
 	switch {
 	case errors.Is(err, authz.ErrDenied):
-		return http.StatusForbidden
+		return trans.PermissionDenied
 	case errors.Is(err, ErrQuota), errors.Is(err, authz.ErrRateLimited):
-		return http.StatusTooManyRequests
+		return trans.ResourceExhausted
 	case errors.Is(err, ErrStale):
-		return http.StatusConflict
+		return trans.Aborted
 	case errors.Is(err, isle.ErrInvalid), errors.Is(err, isle.ErrUnsupported):
-		return http.StatusBadRequest
+		return trans.InvalidArgument
 	default:
-		return http.StatusServiceUnavailable
+		return trans.Unavailable
 	}
-}
-
-// statusError gives err the public form of its status: the status text and
-// the canonical code, nothing of err itself, which stays in the chain for
-// the log.
-type statusError struct {
-	status int
-	err    error
-}
-
-func (e statusError) Error() string {
-	if e.err == nil {
-		return http.StatusText(e.status)
-	}
-	return http.StatusText(e.status) + ": " + e.err.Error()
-}
-
-func (e statusError) Unwrap() error { return e.err }
-
-func (e statusError) Problem() *trans.Problem {
-	code := map[int]trans.Code{
-		http.StatusBadRequest:      trans.InvalidArgument,
-		http.StatusUnauthorized:    trans.Unauthenticated,
-		http.StatusForbidden:       trans.PermissionDenied,
-		http.StatusConflict:        trans.Aborted,
-		http.StatusTooManyRequests: trans.ResourceExhausted,
-	}[e.status]
-	if code == trans.OK {
-		code = trans.Unavailable
-	}
-	return &trans.Problem{Status: e.status, Code: code, Message: http.StatusText(e.status)}
 }
