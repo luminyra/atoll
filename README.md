@@ -90,9 +90,11 @@ state it was read in.
 ## Backends and recovery
 
 Cask applies `migrations/0001_init.sql` at startup. Built-in adapters bind a
-lease to the provider kind and endpoint. Set a
+lease to the provider kind, endpoint and owner; atoll's sandboxes carry the
+label `isle-owner=atoll`, which tells them from those of other applications
+on the same server. Set a
 stable ATOLL_BACKEND_ID for accounts or clusters sharing an endpoint.
-Custom providers must supply Config.BackendID or implement BackendID().
+Custom providers must supply Config.BackendID or implement isle.Identifier.
 Do not put secrets in these identifiers.
 
 Mismatched active backends block startup. A changed

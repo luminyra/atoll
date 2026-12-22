@@ -36,7 +36,7 @@ func OpenReviewer(ctx context.Context, db *cask.DB, p isle.Provider, backendID s
 
 func (s *Service) identify() error {
 	target := s.c.BackendID
-	if p, ok := s.c.Provider.(interface{ BackendID() string }); ok {
+	if p, ok := s.c.Provider.(isle.Identifier); ok {
 		target = p.BackendID() + "|" + target
 	} else if strings.TrimSpace(target) == "" {
 		return isle.ErrInvalid

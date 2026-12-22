@@ -34,6 +34,7 @@ type Authority interface {
 
 type Config struct {
 	// BackendID distinguishes clusters or accounts sharing the same endpoint.
+	// It is required unless Provider implements isle.Identifier.
 	BackendID string
 	Template  isle.Spec
 	TTL       time.Duration

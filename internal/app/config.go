@@ -110,7 +110,7 @@ func (c Config) Validate() error {
 
 // provider returns the configured sandbox provider.
 func (c Config) provider() (isle.Provider, error) {
-	return opensandbox.New(c.Origin, c.ProviderKey)
+	return opensandbox.New(c.Origin, c.ProviderKey, "atoll")
 }
 
 // Program returns how atoll loads its configuration.

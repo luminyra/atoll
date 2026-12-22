@@ -6,6 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** sandboxes carry the neutral labels `isle-owner=atoll`, `isle-request` and `isle-template` instead of `atoll-request` and `atoll-template`, and lookups find only those of the owner `atoll`. Atoll and berth can now share an OpenSandbox server without mistaking each other's sandboxes.
+
+  **Drain every lease with the old version before upgrading.** The new version cannot find or delete sandboxes with the old labels, and the backend stored with each lease now ends in `#atoll`, so it refuses to start with `ErrBackend` while old leases are active, rather than lose them. To upgrade: stop admission, keep the old version running until no lease is active (release them, or wait for `leases.ttl`), resolve what `atoll review` still lists with the old version's `resolve-absent`, then upgrade. Check with:
+
+  ```sql
+  SELECT id, actual, external_id, expires FROM leases WHERE actual <> 'gone';
+  ```
+
+  An idempotency key used before the upgrade returns `ErrStale` afterwards, as after any change of backend. The isle changelog has a command that lists what is left on the server.
+- An embedded `Service` finds a custom provider's backend through `isle.Identifier`; an existing `BackendID() string` method satisfies it. The template revision hashes `Spec.Require`, whose fields changed: on the first start queued leases are retired as superseded, and running ones can be released but not used for new commands.
+- Requires the next isle and isle/opensandbox releases.
+
 ## [0.8.1] - 2026-12-22
 
 Released as `v0.8.1`.

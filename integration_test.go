@@ -295,7 +295,7 @@ func TestLocal(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	p, err := opensandbox.New(os.Getenv("ISLE_ORIGIN"), os.Getenv("OPENSANDBOX_SERVER_API_KEY"))
+	p, err := opensandbox.New(os.Getenv("ISLE_ORIGIN"), os.Getenv("OPENSANDBOX_SERVER_API_KEY"), "atoll-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,6 +403,34 @@ func TestTemplateUpgrade(t *testing.T) {
 		t.Fatal(err, p.deleted)
 	}
 	if _, err = s.Apply(ctx, "alice", "new"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestOldLabels checks that atoll does not start over sandboxes created under
+// the labels before isle-owner, which it could neither find nor delete.
+func TestOldLabels(t *testing.T) {
+	ctx := t.Context()
+	p, err := opensandbox.New("http://127.0.0.1:1", "key", "atoll")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, c := setup(t, p)
+	if _, err = New(ctx, db, c); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewV7().String()
+	if _, err = db.Pool().Exec(`INSERT INTO leases(id,tenant,actor,request,decision,template,desired,actual,external_id,expires,backend)
+ VALUES($1,'t','a','r','d','build','running','running','one',now(),'*opensandbox.Provider:opensandbox:http://127.0.0.1:1/v1|demo')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = New(ctx, db, c); !errors.Is(err, ErrBackend) {
+		t.Fatalf("started over a sandbox with the old labels: %v", err)
+	}
+	if _, err = db.Pool().Exec("UPDATE leases SET actual='gone' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = New(ctx, db, c); err != nil {
 		t.Fatal(err)
 	}
 }
