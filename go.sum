@@ -100,8 +100,6 @@ github.com/luminyra/trans/ws v0.5.1 h1:4AKgLnCFZYnaQh4bpdV/ui/qzoP/wCGXygAt2OA8O
 github.com/luminyra/trans/ws v0.5.1/go.mod h1:WGOujQs0qrXXmzeXaMQvnGBv00dgYH5hkdgw070bJNo=
 github.com/luminyra/veto v0.3.3 h1:Vfxh823TaS4UMR6Ylz1dMunhaSluj3MPHyDKJW5n2E8=
 github.com/luminyra/veto v0.3.3/go.mod h1:UxgxH91I5RA71iS5gjl9pBDPM7uspnmg0RaMX8IUkqk=
-github.com/luminyra/ward v0.20.1 h1:xr+yRbC9rSIPrGfRn3IJH4B5uPmqY5K1K2BI3zFOmLE=
-github.com/luminyra/ward v0.20.1/go.mod h1:OKbK0Ky+e/l8DZfF4ndLWI0Vq7ygP4mVJcIzqx8X+aM=
 github.com/luminyra/writ v0.5.0 h1:BjUUb9i9Uua2gddaV9ExIfABLH3DvRZ5DIEKmlWrSUE=
 github.com/luminyra/writ v0.5.0/go.mod h1:d4UYSedLwI9kLGqhvKCjm6un4wLczVr9EG0GFo0GRGY=
 github.com/luminyra/writ/otelwrit v0.3.0 h1:zbAPrlaC8UBIZNMTnnEKVP89cQcnsAhnBIekMSjel7I=

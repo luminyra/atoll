@@ -26,7 +26,6 @@ require (
 	github.com/luminyra/tide v0.4.0
 	github.com/luminyra/trans v0.7.1
 	github.com/luminyra/veto v0.3.3
-	github.com/luminyra/ward v0.20.1
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 )
