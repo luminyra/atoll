@@ -17,15 +17,15 @@ require (
 	github.com/luminyra/obs/otelresil v0.3.1
 	github.com/luminyra/obs/oteltick v0.1.1
 	github.com/luminyra/obs/oteltrans v0.5.0
-	github.com/luminyra/obs/telemetry v0.8.1
-	github.com/luminyra/seal v0.9.1
+	github.com/luminyra/obs/telemetry v0.9.0
+	github.com/luminyra/seal v0.9.2
 	github.com/luminyra/sl v0.7.1
 	github.com/luminyra/srv v0.8.2
 	github.com/luminyra/tick v0.3.1
 	github.com/luminyra/tide v0.4.0
 	github.com/luminyra/trans v0.7.1
 	github.com/luminyra/veto v0.3.3
-	github.com/luminyra/ward v0.19.0
+	github.com/luminyra/ward v0.20.1
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 )
@@ -50,7 +50,7 @@ require (
 	github.com/luminyra/memo v0.9.2 // indirect
 	github.com/luminyra/mint v0.2.1 // indirect
 	github.com/luminyra/obs v0.1.3 // indirect
-	github.com/luminyra/resil v0.7.1 // indirect
+	github.com/luminyra/resil v0.7.2 // indirect
 	github.com/luminyra/rx v0.3.2 // indirect
 	github.com/luminyra/trans/rest v0.6.1 // indirect
 	github.com/luminyra/trans/rpc v0.7.1 // indirect
@@ -70,12 +70,12 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261221170044-6871568f69e5 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006 // indirect
 	google.golang.org/grpc v1.86.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )

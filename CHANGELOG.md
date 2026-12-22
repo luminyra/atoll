@@ -6,6 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-22
+
+Released as `v0.8.1`.
+
+### Security
+
+- Requires seal v0.9.2, which keeps service tokens on the origin they were sent to when a redirect leaves it.
+- Client spans record query values in `url.full` as `REDACTED`, so credentials in URLs no longer reach the trace backend (obs/telemetry v0.9.0).
+
+### Changed
+
+- The `http.server.*` metrics no longer carry `server.address` and `server.port`, which came from the client's `Host` header: update dashboards and alert rules that use them (obs/telemetry v0.9.0).
+- Built against ward v0.20.1.
+
 ## [0.8.0] - 2026-12-21
 
 Released as `v0.8.0`. The schema is unchanged.
