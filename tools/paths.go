@@ -30,39 +30,45 @@ func (o Options) locate(ctx context.Context, tool, p string) (string, error) {
 	return real, o.hide(ctx, tool, err)
 }
 
-// scope returns the paths that rules must allow for a file: the path as
-// given, and where it leads if that is elsewhere. Otherwise a link in a
-// repository, notes for .env, would get around a rule that denies the latter.
-// The call then uses the file found here and no other.
-func (o Options) scope(call *keel.Call, tool, p string) ([]string, error) {
+// scope returns what rules must allow for a file: the path as given, and where
+// it leads if that is elsewhere. Otherwise a link in a repository, notes for
+// .env, would get around a rule that denies the latter. The call then uses the
+// file found here and no other.
+func (o Options) scope(call *keel.Call, tool, p string) (keel.Scope, error) {
 	ctx, stop := context.WithTimeout(context.Background(), scopeTimeout)
 	defer stop()
 	p = resolve(call, p)
 	real, err := o.locate(ctx, tool, p)
 	if err != nil {
-		return nil, err
+		return keel.Scope{}, err
 	}
 	if call.State != nil {
 		call.State.Store(pinKey{call.ID, o.Sandbox.ID(), p}, real)
 	}
+	sc := keel.Scope{Paths: []string{p}}
 	if real == p {
-		return []string{p}, nil
+		return sc, nil
 	}
 	// Rules name files beneath the working directory as they are reached
-	// from there, also when that itself is a link.
+	// from there, also when that itself is a link. Those that forbid may name
+	// the real path as well.
+	named := real
 	if dir := path.Join("/", call.Dir); dir != "/" {
 		at, err := o.locate(ctx, tool, dir)
 		if err != nil {
-			return nil, err
+			return keel.Scope{}, err
 		}
 		if rest, ok := strings.CutPrefix(real, strings.TrimSuffix(at, "/")+"/"); ok {
-			real = path.Join(dir, rest)
+			named = path.Join(dir, rest)
 		}
 	}
-	if real == p {
-		return []string{p}, nil
+	if named != p {
+		sc.Paths = append(sc.Paths, named)
 	}
-	return []string{p, real}, nil
+	if named != real {
+		sc.Aliases = []string{real}
+	}
+	return sc, nil
 }
 
 // file returns the path of a call by its name and where it led when the

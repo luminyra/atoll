@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -464,17 +465,17 @@ func TestLinks(t *testing.T) {
 		return sc
 	}
 	for _, tool := range []string{"Read", "Write", "Edit"} {
-		for _, tc := range []struct{ dir, file, want string }{
-			{"/work", "fine", "[/work/fine]"},
-			{"/work", "notes", "[/work/notes /work/.env]"},
-			{"/work", "out/new/a", "[/work/out/new/a /outside/new/a]"},
+		for _, tc := range []struct{ dir, file, want, aliases string }{
+			{"/work", "fine", "[/work/fine]", "[]"},
+			{"/work", "notes", "[/work/notes /work/.env]", "[]"},
+			{"/work", "out/new/a", "[/work/out/new/a /outside/new/a]", "[]"},
 			// The working directory is a link itself.
-			{"/home", "fine", "[/home/fine]"},
-			{"/home", "notes", "[/home/notes /home/.env]"},
-			{"/home", "/work/fine", "[/work/fine]"},
+			{"/home", "fine", "[/home/fine]", "[/work/fine]"},
+			{"/home", "notes", "[/home/notes /home/.env]", "[/work/.env]"},
+			{"/home", "/work/fine", "[/work/fine]", "[]"},
 		} {
 			sc := scope(tool, tc.dir, tc.file)
-			if fmt.Sprint(sc.Paths) != tc.want || tool == "Edit" && fmt.Sprint(sc.Reads) != tc.want {
+			if fmt.Sprint(sc.Paths) != tc.want || fmt.Sprint(sc.Aliases) != tc.aliases || tool == "Edit" && !slices.Equal(sc.Reads, slices.Concat(sc.Paths, sc.Aliases)) {
 				t.Errorf("%s %s in %s: %+v; want %s", tool, tc.file, tc.dir, sc, tc.want)
 			}
 		}
@@ -522,6 +523,48 @@ func TestLinks(t *testing.T) {
 	b, _ := json.Marshal(model.Requests()[1].Messages)
 	if strings.Contains(string(b), "SECRET=1") || strings.Count(string(b), "denied") < 2 {
 		t.Errorf("a denied file was read through a link: %s", b)
+	}
+}
+
+// TestLinkedDir runs an agent whose working directory is a link and that
+// nobody watches: rules by the real path forbid, and all else goes on.
+func TestLinkedDir(t *testing.T) {
+	h := setup(t)
+	if err := errors.Join(os.WriteFile(filepath.Join(h.root, "work/.env"), []byte("SECRET=1"), 0o600), os.WriteFile(filepath.Join(h.root, "work/fine"), []byte("fine"), 0o600), os.Symlink("work", filepath.Join(h.root, "home"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ deny, tool, args, want string }{
+		{"Read(//work/.env)", "Read", `{"file_path":".env"}`, "denied by rule"},
+		{"Read(//work/.env)", "Edit", `{"file_path":".env","old_string":"SECRET","new_string":"x"}`, "denied by rule"},
+		{"Edit(//work/.env)", "Edit", `{"file_path":".env","old_string":"SECRET","new_string":"x"}`, "denied by rule"},
+		{"Edit(//work/.env)", "Write", `{"file_path":".env","content":"x"}`, "denied by rule"},
+		{"Read(//work/.env)", "Read", `{"file_path":"fine"}`, "fine"},
+		{"Edit(//work/.env)", "Write", `{"file_path":"src/new","content":"x"}`, "Created /home/src/new"},
+	} {
+		deny, err := keel.ParseRule(keel.Deny, tc.deny)
+		if err != nil {
+			t.Fatal(err)
+		}
+		allow, err := keel.ParseRule(keel.Allow, "Write(src/**)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		model := keeltest.New(keeltest.Reply{Calls: []loom.ToolCall{keeltest.Call(tc.tool, tc.args)}}, keeltest.Reply{Text: "done"})
+		agent := &keel.Agent{Model: model, Tools: []keel.Tool{h.tools["Read"], h.tools["Write"], h.tools["Edit"]}, Dir: "/home", Policy: keel.Policy{Mode: keel.ModeDontAsk, Rules: []keel.Rule{deny, allow}}}
+		s, err := agent.Open(t.Context(), "linked")
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := s.Submit(t.Context(), keel.Input{Text: "go"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run.Wait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := json.Marshal(model.Requests()[1].Messages); !strings.Contains(string(b), tc.want) || strings.Contains(string(b), "SECRET=1") {
+			t.Errorf("%s with %s denied: %s", tc.tool, tc.deny, b)
+		}
 	}
 }
 

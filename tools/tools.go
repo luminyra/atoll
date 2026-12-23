@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -150,8 +151,7 @@ func (t *readTool) Scope(call *keel.Call) (keel.Scope, error) {
 	if err := call.Decode(&a); err != nil {
 		return keel.Scope{}, err
 	}
-	p, err := t.o.scope(call, "Read", a.FilePath)
-	return keel.Scope{Paths: p}, err
+	return t.o.scope(call, "Read", a.FilePath)
 }
 
 func (t *readTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error) {
@@ -236,8 +236,7 @@ func (t *writeTool) Scope(call *keel.Call) (keel.Scope, error) {
 	if err := call.Decode(&a); err != nil {
 		return keel.Scope{}, err
 	}
-	p, err := t.o.scope(call, "Write", a.FilePath)
-	return keel.Scope{Paths: p}, err
+	return t.o.scope(call, "Write", a.FilePath)
 }
 
 func (t *writeTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error) {
@@ -326,8 +325,9 @@ func (t *editTool) Scope(call *keel.Call) (keel.Scope, error) {
 	if err := call.Decode(&a); err != nil {
 		return keel.Scope{}, err
 	}
-	p, err := t.o.scope(call, "Edit", a.FilePath)
-	return keel.Scope{Paths: p, Reads: p}, err
+	sc, err := t.o.scope(call, "Edit", a.FilePath)
+	sc.Reads = slices.Concat(sc.Paths, sc.Aliases)
+	return sc, err
 }
 
 func (t *editTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error) {
