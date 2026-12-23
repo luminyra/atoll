@@ -115,7 +115,7 @@ func (t *bashTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error
 	defer stop()
 	c, err := t.o.Sandbox.Start(startCtx, atoll.Run{Command: a.Command, Dir: call.Dir, Env: env, Timeout: timeout})
 	if err != nil {
-		return keel.Result{}, err
+		return keel.Result{}, t.o.hide(startCtx, "Bash", err)
 	}
 	if a.RunInBackground {
 		text := fmt.Sprintf("Started background shell %s. Read its output with BashOutput {\"bash_id\": %q}; stop it with KillShell {\"shell_id\": %q}.", c.ID(), c.ID(), c.ID())
@@ -129,13 +129,13 @@ func (t *bashTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error
 		defer stop()
 		note := "The command was aborted."
 		if err := c.Cancel(cancelCtx); err != nil {
-			note = "The command was aborted, but may still run: " + err.Error()
+			note = "The command was aborted, but may still run: " + t.o.hide(cancelCtx, "Bash", err).Error()
 		}
 		return keel.Errorf("%s\n%s", note, out.text()), nil
 	}
 	r, resultErr := c.Result(ctx)
 	if err := errors.Join(err, resultErr); err != nil {
-		return keel.Result{}, fmt.Errorf("the command started, but its outcome is unknown; see BashOutput {\"bash_id\": %q}: %w", c.ID(), err)
+		return keel.Result{}, fmt.Errorf("the command started, but its outcome is unknown; see BashOutput {\"bash_id\": %q}: %w", c.ID(), t.o.hide(ctx, "Bash", err))
 	}
 	d := BashDetails{CommandID: c.ID(), State: r.State, ExitCode: r.ExitCode, Truncated: out.cut}
 	var b strings.Builder
@@ -267,24 +267,24 @@ func bashOutput(o Options) keel.Tool {
 		// Before the output, so that what an ended one printed is all there.
 		r, err := c.Result(ctx)
 		if err != nil {
-			return keel.Result{}, unknownShell(err, a.BashID)
+			return keel.Result{}, o.unknownShell(ctx, "BashOutput", err, a.BashID)
 		}
 		var out tail
 		var part []byte // a line, for the filter
 		match := regexp.MustCompile(a.Filter)
 		// Bounded, for a command that prints faster than it is read.
 		for range 256 {
-			o, err := c.Output(ctx, at.cursor, 0)
+			next, err := c.Output(ctx, at.cursor, 0)
 			if err != nil {
-				return keel.Result{}, err
+				return keel.Result{}, o.hide(ctx, "BashOutput", err)
 			}
-			at.cursor = o.Cursor
+			at.cursor = next.Cursor
 			if a.Filter == "" {
-				out.write(o.Data)
+				out.write(next.Data)
 			} else {
-				part = append(part, o.Data...)
+				part = append(part, next.Data...)
 				last := strings.LastIndexByte(string(part), '\n') + 1
-				if o.Done || len(o.Data) == 0 {
+				if next.Done || len(next.Data) == 0 {
 					last = len(part)
 				}
 				for line := range strings.Lines(string(part[:last])) {
@@ -294,7 +294,7 @@ func bashOutput(o Options) keel.Tool {
 				}
 				part = part[last:]
 			}
-			if o.Done || len(o.Data) == 0 {
+			if next.Done || len(next.Data) == 0 {
 				break
 			}
 		}
@@ -313,11 +313,11 @@ func bashOutput(o Options) keel.Tool {
 	})
 }
 
-func unknownShell(err error, id string) error {
+func (o Options) unknownShell(ctx context.Context, tool string, err error, id string) error {
 	if errors.Is(err, atoll.ErrDenied) || errors.Is(err, atoll.ErrInvalid) {
 		return fmt.Errorf("there is no background shell %q", id)
 	}
-	return err
+	return o.hide(ctx, tool, err)
 }
 
 type killShellArgs struct {
@@ -342,7 +342,7 @@ func killShell(o Options) keel.Tool {
 	}
 	return keel.Func(spec, func(ctx context.Context, _ *keel.Call, a killShellArgs) (keel.Result, error) {
 		if err := o.Sandbox.Command(a.ShellID).Cancel(ctx); err != nil {
-			return keel.Result{}, unknownShell(err, a.ShellID)
+			return keel.Result{}, o.unknownShell(ctx, "KillShell", err, a.ShellID)
 		}
 		return keel.Text(fmt.Sprintf("Killed shell %s.", a.ShellID)), nil
 	})

@@ -18,10 +18,10 @@ import atoll "github.com/luminyra/atoll/sdk"
 | Keep it, end it | `Sandbox.Extend`, `Sandbox.Stop` |
 | Run a command, or get one again by its ID | `Sandbox.Start`, `Sandbox.Command` |
 | Follow it | `Command.Stream`, a reader of its output; `Command.Wait`, `Command.Result`, `Command.Cancel` |
-| Move files | `Sandbox.Upload`, `Download`, `Files`, `Remove` |
+| Move files | `Sandbox.Upload`, `Download`, `Files`, `RealPath`, `Remove` |
 | Tell errors apart | `errors.Is` with `ErrLimit`, `ErrStale`, `ErrDenied`, `ErrNotFound`, `ErrInvalid`, `ErrUnauthenticated`, `ErrUnavailable` |
 
-Calls are repeated for a minute, `Config.Retry`, while atoll does not answer. Creations and starts carry an idempotency key, so a repeated one does nothing twice. Give `Order.Key` or `Run.Key` to repeat one from another process, after a crash of yours. Uploads are not repeated.
+Calls are repeated for a minute, `Config.Retry`, while atoll does not answer. Creations and starts carry an idempotency key, so a repeated one does nothing twice. Give `Order.Key` or `Run.Key` to repeat one from another process, after a crash of yours. A `Create` that is canceled stops its sandbox, but not with an `Order.Key`, since another process may use that sandbox. Uploads are not repeated.
 
 A command goes on when its client does not. Keep the IDs of the sandbox and the command, and the position in the output, to pick it up again.
 

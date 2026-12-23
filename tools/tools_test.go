@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,6 +52,15 @@ func (b *box) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	answer := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	name := filepath.Join(b.root, r.URL.Query().Get("path"))
 	var c *running
+	if r.Method+" "+strings.Join(parts, "/") == "GET files/real" {
+		real, err := b.real(name)
+		if err != nil {
+			w.WriteHeader(404)
+			return
+		}
+		answer(m{"path": real})
+		return
+	}
 	if len(parts) > 1 {
 		b.mu.Lock()
 		if i, err := strconv.Atoi(parts[1]); err == nil && i < len(b.commands) {
@@ -152,6 +162,19 @@ func (b *box) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// real is what atoll finds with readlink.
+func (b *box) real(name string) (string, error) {
+	rest := ""
+	for {
+		if _, err := os.Lstat(name); err == nil {
+			break
+		}
+		name, rest = filepath.Dir(name), filepath.Join(filepath.Base(name), rest)
+	}
+	name, err := filepath.EvalSymlinks(name)
+	return filepath.Join("/", strings.TrimPrefix(name, b.root), rest), err
+}
+
 type harness struct {
 	*box
 	tools map[string]keel.Tool
@@ -160,7 +183,11 @@ type harness struct {
 
 func setup(t *testing.T) *harness {
 	t.Helper()
-	b := &box{t: t, root: t.TempDir()}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &box{t: t, root: root}
 	if err := os.Mkdir(filepath.Join(b.root, "work"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -405,6 +432,176 @@ func TestRules(t *testing.T) {
 	for _, r := range model.Requests()[1].Messages {
 		if b, _ := json.Marshal(r); strings.Contains(string(b), "SECRET") {
 			t.Error("a denied file was read")
+		}
+	}
+}
+
+// TestLinks checks that rules see where a link leads, and that a call uses
+// the file the rules were asked about.
+func TestLinks(t *testing.T) {
+	h := setup(t)
+	at := func(p string) string { return filepath.Join(h.root, p) }
+	for _, err := range []error{
+		os.WriteFile(at("work/.env"), []byte("SECRET=1"), 0o600), os.WriteFile(at("work/fine"), []byte("fine"), 0o600),
+		os.Mkdir(at("work/etc"), 0o700), os.Mkdir(at("outside"), 0o700),
+		os.Symlink(".env", at("work/notes")), os.Symlink("../outside", at("work/out")), os.Symlink("nowhere/at/all", at("work/gone")),
+		os.Symlink("work", at("home")),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope := func(tool, dir, file string) keel.Scope {
+		t.Helper()
+		call := h.call(tool, map[string]m{
+			"Read": {"file_path": file}, "Write": {"file_path": file, "content": ""}, "Edit": {"file_path": file, "old_string": "a", "new_string": "b"},
+		}[tool])
+		call.Dir = dir
+		sc, err := h.tools[tool].(keel.Scoper).Scope(call)
+		if err != nil {
+			t.Errorf("%s %s: %v", tool, file, err)
+		}
+		return sc
+	}
+	for _, tool := range []string{"Read", "Write", "Edit"} {
+		for _, tc := range []struct{ dir, file, want string }{
+			{"/work", "fine", "[/work/fine]"},
+			{"/work", "notes", "[/work/notes /work/.env]"},
+			{"/work", "out/new/a", "[/work/out/new/a /outside/new/a]"},
+			// The working directory is a link itself.
+			{"/home", "fine", "[/home/fine]"},
+			{"/home", "notes", "[/home/notes /home/.env]"},
+			{"/home", "/work/fine", "[/work/fine]"},
+		} {
+			sc := scope(tool, tc.dir, tc.file)
+			if fmt.Sprint(sc.Paths) != tc.want || tool == "Edit" && fmt.Sprint(sc.Reads) != tc.want {
+				t.Errorf("%s %s in %s: %+v; want %s", tool, tc.file, tc.dir, sc, tc.want)
+			}
+		}
+	}
+	if _, err := h.tools["Read"].(keel.Scoper).Scope(h.call("Read", m{"file_path": "gone"})); err == nil || !strings.Contains(err.Error(), "leads through a link to nowhere") {
+		t.Errorf("a link that leads nowhere: %v", err)
+	}
+
+	// The link moves between the check and the call.
+	if err := errors.Join(os.Remove(at("work/notes")), os.Symlink("fine", at("work/notes"))); err != nil {
+		t.Fatal(err)
+	}
+	call := h.call("Read", m{"file_path": "notes"})
+	call.ID = "moved"
+	if _, err := h.tools["Read"].(keel.Scoper).Scope(call); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(at("work/notes")), os.Symlink(".env", at("work/notes"))); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := h.tools["Read"].Run(t.Context(), call); err != nil || !strings.Contains(r.Content[0].Text, "fine") {
+		t.Errorf("%+v, %v", r, err)
+	}
+
+	deny, err := keel.ParseRule(keel.Deny, "Read(.env)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := keeltest.New(
+		keeltest.Reply{Calls: []loom.ToolCall{keeltest.Call("Read", `{"file_path":"notes"}`), keeltest.Call("Edit", `{"file_path":"notes","old_string":"SECRET","new_string":"x"}`)}},
+		keeltest.Reply{Text: "done"},
+	)
+	agent := &keel.Agent{Model: model, Tools: []keel.Tool{h.tools["Read"], h.tools["Edit"]}, Dir: "/work", Policy: keel.Policy{Mode: keel.ModeBypass, Rules: []keel.Rule{deny}}}
+	s, err := agent.Open(t.Context(), "links")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.Submit(t.Context(), keel.Input{Text: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(model.Requests()[1].Messages)
+	if strings.Contains(string(b), "SECRET=1") || strings.Count(string(b), "denied") < 2 {
+		t.Errorf("a denied file was read through a link: %s", b)
+	}
+}
+
+// TestNoAddresses checks that the model never reads where atoll or Ward is,
+// however a call fails, and that whoever runs the agent does.
+func TestNoAddresses(t *testing.T) {
+	var now atomic.Value // how the server fails: broken, half, 503 or late
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, failure := strings.TrimPrefix(r.URL.Path, "/v1/leases/lease-7/"), now.Load()
+		switch {
+		case failure == "503":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(503)
+			_, _ = io.WriteString(w, `{"detail":"dial tcp 10.1.2.3:8080: connection refused"}`)
+			return
+		case path == "files/real" && failure != "broken":
+			_ = json.NewEncoder(w).Encode(m{"path": r.URL.Query().Get("path")})
+			return
+		case path == "files" && r.Method == "GET" && failure == "half":
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, "half")
+			return
+		case path == "commands" && failure == "late":
+			_, _ = io.WriteString(w, `{"id":"c1","state":"running"}`)
+			return
+		}
+		c, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			c.Close()
+		}
+	}))
+	defer srv.Close()
+	args := map[string]m{
+		"Bash": {"command": "true"}, "BashOutput": {"bash_id": "c1"}, "KillShell": {"shell_id": "c1"},
+		"Read": {"file_path": "a"}, "Write": {"file_path": "a", "content": "a"}, "Edit": {"file_path": "a", "old_string": "a", "new_string": "b"},
+	}
+	secrets := []string{"127.0.0.1", "10.1.2.3", "ward.internal", "http", "dial", "lease-7", strings.TrimPrefix(srv.URL, "http://127.0.0.1:")}
+	for _, failure := range []string{"broken", "half", "503", "late", "token", "gone"} {
+		now.Store(failure)
+		token := func(context.Context) (string, error) { return "tok", nil }
+		if failure == "token" {
+			token = func(context.Context) (string, error) {
+				return "", errors.New(`Post "https://ward.internal/oauth/token": dial tcp 10.1.2.3:443: connect: connection refused`)
+			}
+		}
+		if failure == "gone" {
+			srv.Close()
+		}
+		c, err := atoll.New(atoll.Config{URL: srv.URL, Token: token, Retry: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reported := map[string]string{}
+		all := All(Options{Sandbox: c.Sandbox("lease-7"), OnError: func(_ context.Context, tool string, err error) { reported[tool] += err.Error() }})
+		if len(all) != len(args) {
+			t.Fatalf("%d tools", len(all))
+		}
+		for _, tool := range all {
+			name := tool.Spec().Name
+			h := &harness{tools: map[string]keel.Tool{name: tool}}
+			texts := []string{}
+			if s, ok := tool.(keel.Scoper); ok {
+				if _, err := s.Scope(h.call(name, args[name])); err != nil {
+					texts = append(texts, err.Error())
+				}
+			}
+			text, failed := h.run(t.Context(), name, args[name])
+			if !failed || !strings.Contains(text, "not available") {
+				t.Errorf("%s, %s: %q", failure, name, text)
+			}
+			for _, text := range append(texts, text) {
+				for _, s := range secrets {
+					if strings.Contains(text, s) {
+						t.Errorf("%s, %s: the model reads %q in %q", failure, name, s, text)
+					}
+				}
+			}
+			if reported[name] == "" {
+				t.Errorf("%s, %s: nobody is told", failure, name)
+			}
 		}
 	}
 }

@@ -33,6 +33,10 @@ type Options struct {
 	// BackgroundTimeout ends commands that run in the background: one hour
 	// when zero, a day at most. The end of the sandbox ends them too.
 	BackgroundTimeout time.Duration
+	// OnError is told what the model is not: why atoll could not be reached,
+	// with its address. Nil logs it with slog. It must be safe for concurrent
+	// use.
+	OnError func(ctx context.Context, tool string, err error)
 }
 
 // All returns every tool. Relative paths and commands start from the agent's
@@ -82,20 +86,24 @@ func (o Options) seen(call *keel.Call, p string, content []byte) (read, same boo
 	return ok, ok && v == sha256.Sum256(content)
 }
 
-func (o Options) content(ctx context.Context, p string) ([]byte, error) {
-	r, err := o.Sandbox.Download(ctx, p)
+// content returns the file at real, which the model knows as p.
+func (o Options) content(ctx context.Context, tool, p, real string) ([]byte, error) {
+	r, err := o.Sandbox.Download(ctx, real)
 	if errors.Is(err, atoll.ErrNotFound) {
 		return nil, fmt.Errorf("file does not exist: %s", p)
 	}
 	if err != nil {
-		return nil, err
+		return nil, o.hide(ctx, tool, err)
 	}
 	defer r.Close()
 	b, err := io.ReadAll(io.LimitReader(r, maxFile+1))
-	if err == nil && len(b) > maxFile {
-		err = fmt.Errorf("%s is larger than 10 MiB; use Bash with grep, sed or tail", p)
+	if err != nil {
+		return nil, o.hide(ctx, tool, err)
 	}
-	return b, err
+	if len(b) > maxFile {
+		return nil, fmt.Errorf("%s is larger than 10 MiB; use Bash with grep, sed or tail", p)
+	}
+	return b, nil
 }
 
 type readTool struct{ o Options }
@@ -142,7 +150,8 @@ func (t *readTool) Scope(call *keel.Call) (keel.Scope, error) {
 	if err := call.Decode(&a); err != nil {
 		return keel.Scope{}, err
 	}
-	return keel.Scope{Paths: []string{resolve(call, a.FilePath)}}, nil
+	p, err := t.o.scope(call, "Read", a.FilePath)
+	return keel.Scope{Paths: p}, err
 }
 
 func (t *readTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error) {
@@ -150,15 +159,18 @@ func (t *readTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error
 	if err := call.Decode(&a); err != nil {
 		return keel.Result{}, err
 	}
-	p := resolve(call, a.FilePath)
-	b, err := t.o.content(ctx, p)
+	p, real, err := t.o.file(ctx, call, "Read", a.FilePath)
+	if err != nil {
+		return keel.Result{}, err
+	}
+	b, err := t.o.content(ctx, "Read", p, real)
 	if err != nil {
 		return keel.Result{}, err
 	}
 	if !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
 		return keel.Result{}, fmt.Errorf("%s is not UTF-8 text", p)
 	}
-	t.o.remember(call, p, b)
+	t.o.remember(call, real, b)
 	if len(b) == 0 {
 		return keel.Text("(The file is empty.)"), nil
 	}
@@ -224,7 +236,8 @@ func (t *writeTool) Scope(call *keel.Call) (keel.Scope, error) {
 	if err := call.Decode(&a); err != nil {
 		return keel.Scope{}, err
 	}
-	return keel.Scope{Paths: []string{resolve(call, a.FilePath)}}, nil
+	p, err := t.o.scope(call, "Write", a.FilePath)
+	return keel.Scope{Paths: p}, err
 }
 
 func (t *writeTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error) {
@@ -232,23 +245,27 @@ func (t *writeTool) Run(ctx context.Context, call *keel.Call) (keel.Result, erro
 	if err := call.Decode(&a); err != nil {
 		return keel.Result{}, err
 	}
-	p, verb := resolve(call, a.FilePath), "Updated"
-	r, err := t.o.Sandbox.Download(ctx, p)
+	p, real, err := t.o.file(ctx, call, "Write", a.FilePath)
+	if err != nil {
+		return keel.Result{}, err
+	}
+	verb := "Updated"
+	r, err := t.o.Sandbox.Download(ctx, real)
 	switch {
 	case errors.Is(err, atoll.ErrNotFound):
 		verb = "Created"
 	case err != nil:
-		return keel.Result{}, err
+		return keel.Result{}, t.o.hide(ctx, "Write", err)
 	default:
 		h := sha256.New()
 		_, err := io.Copy(h, r)
 		r.Close()
 		if err != nil {
-			return keel.Result{}, err
+			return keel.Result{}, t.o.hide(ctx, "Write", err)
 		}
 		var was any
 		if call.State != nil {
-			was, _ = call.State.Load(readKey{t.o.Sandbox.ID(), p})
+			was, _ = call.State.Load(readKey{t.o.Sandbox.ID(), real})
 		}
 		if was == nil {
 			return keel.Result{}, fmt.Errorf("%s exists and has not been read in this session. Read it first, then write it", p)
@@ -257,10 +274,10 @@ func (t *writeTool) Run(ctx context.Context, call *keel.Call) (keel.Result, erro
 			return keel.Result{}, fmt.Errorf("%s changed since it was read. Read it again before overwriting it", p)
 		}
 	}
-	if err := t.o.Sandbox.Upload(ctx, p, strings.NewReader(a.Content)); err != nil {
-		return keel.Result{}, err
+	if err := t.o.Sandbox.Upload(ctx, real, strings.NewReader(a.Content)); err != nil {
+		return keel.Result{}, t.o.hide(ctx, "Write", err)
 	}
-	t.o.remember(call, p, []byte(a.Content))
+	t.o.remember(call, real, []byte(a.Content))
 	return keel.Text(fmt.Sprintf("%s %s (%d bytes).", verb, p, len(a.Content))), nil
 }
 
@@ -309,8 +326,8 @@ func (t *editTool) Scope(call *keel.Call) (keel.Scope, error) {
 	if err := call.Decode(&a); err != nil {
 		return keel.Scope{}, err
 	}
-	p := []string{resolve(call, a.FilePath)}
-	return keel.Scope{Paths: p, Reads: p}, nil
+	p, err := t.o.scope(call, "Edit", a.FilePath)
+	return keel.Scope{Paths: p, Reads: p}, err
 }
 
 func (t *editTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error) {
@@ -318,12 +335,15 @@ func (t *editTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error
 	if err := call.Decode(&a); err != nil {
 		return keel.Result{}, err
 	}
-	p := resolve(call, a.FilePath)
-	b, err := t.o.content(ctx, p)
+	p, real, err := t.o.file(ctx, call, "Edit", a.FilePath)
 	if err != nil {
 		return keel.Result{}, err
 	}
-	read, same := t.o.seen(call, p, b)
+	b, err := t.o.content(ctx, "Edit", p, real)
+	if err != nil {
+		return keel.Result{}, err
+	}
+	read, same := t.o.seen(call, real, b)
 	if !read {
 		return keel.Result{}, fmt.Errorf("%s has not been read in this session. Read it first, then edit it", p)
 	}
@@ -348,10 +368,10 @@ func (t *editTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error
 		return keel.Result{}, fmt.Errorf("old_string occurs %d times in the file. Add surrounding lines to make it unique, or set replace_all to replace every occurrence.%s", n, changed)
 	}
 	is := strings.ReplaceAll(was, old, now)
-	if err := t.o.Sandbox.Upload(ctx, p, strings.NewReader(is)); err != nil {
-		return keel.Result{}, err
+	if err := t.o.Sandbox.Upload(ctx, real, strings.NewReader(is)); err != nil {
+		return keel.Result{}, t.o.hide(ctx, "Edit", err)
 	}
-	t.o.remember(call, p, []byte(is))
+	t.o.remember(call, real, []byte(is))
 	s := ""
 	if n > 1 {
 		s = "s"

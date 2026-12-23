@@ -159,6 +159,40 @@ func TestCreateStops(t *testing.T) {
 	}
 }
 
+// With a key of the caller's, another process may use the sandbox: a creation
+// that is canceled leaves it.
+func TestCreateWithKeyLeaves(t *testing.T) {
+	for _, state := range []string{"starting", "stopping"} {
+		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete {
+				t.Errorf("%s: stopped the sandbox", state)
+			}
+			if r.Method == http.MethodPost && r.Header.Get("Idempotency-Key") != "shared" {
+				t.Errorf("key %q", r.Header.Get("Idempotency-Key"))
+			}
+			write(w, 200, `{"id":"s1","state":"`+state+`"}`)
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		_, err := c.Create(ctx, Order{Template: "x", Key: "shared"})
+		cancel()
+		if err == nil {
+			t.Errorf("%s: no error", state)
+		}
+	}
+}
+
+func TestRealPath(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Method + " " + r.URL.RequestURI(); got != "GET /v1/leases/s1/files/real?path=%2Fwork%2Fa+b" {
+			t.Error(got)
+		}
+		write(w, 200, `{"path":"/work/c"}`)
+	})
+	if p, err := c.Sandbox("s1").RealPath(t.Context(), "/work/a b"); err != nil || p != "/work/c" {
+		t.Errorf("%q, %v", p, err)
+	}
+}
+
 // TestStream reads an output that comes in pieces, over connections that
 // break, whatever its bytes.
 func TestStream(t *testing.T) {

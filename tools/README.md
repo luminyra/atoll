@@ -12,7 +12,8 @@ agent := &keel.Agent{Model: model, Tools: tools.All(tools.Options{Sandbox: box})
 ```
 
 - `Agent.Dir` is a directory **of the sandbox**, and must exist when a command runs. An upload makes it.
-- Names and arguments are those of `keel/tools`, so rules such as `Bash(npm run *)`, `Read(.env)` and `Edit(src/**)` hold. An agent takes these tools or keel's own, not both.
+- Names and arguments are those of `keel/tools`, so rules such as `Bash(npm run *)`, `Read(.env)` and `Edit(src/**)` hold. They hold for a symbolic link and for the file it leads to: before each call the sandbox is asked where a path leads, which needs `readlink` in its image, and the call uses that file. This keeps an agent from a denied file by mistake or through a link in a repository. It does not stop code in the sandbox, which can read the file itself or lie about the path. An agent takes these tools or keel's own, not both.
 - No command counts as harmless by itself: in the default mode, each needs a rule or an approval. Inside a sandbox of its own, `ModeBypass` may be what you want.
 - Background shells have atoll's command IDs, so a session that is resumed still finds them. They end after `Options.BackgroundTimeout`, an hour by default.
+- When atoll cannot be reached, the model reads only that the service is not available. `Options.OnError` gets the error itself, with atoll's address in it; without it, `slog` does.
 - Read takes text up to 10 MiB, and no images. Write and Edit want a file read first, and notice when it changed since.

@@ -50,7 +50,7 @@ type Info struct {
 	Version  int    `json:"version"`
 	State    State  `json:"state"`
 	// EndReason says why the sandbox ends or ended: stopped, expired,
-	// failed, refused, missing, absent, revoked, unreachable or
+	// failed, refused, missing, absent, revoked, operator, unreachable or
 	// network_unenforced.
 	EndReason  string     `json:"end_reason"`
 	CPU        int        `json:"cpu"`
@@ -73,6 +73,7 @@ type Order struct {
 	Env map[string]string
 	// Key makes a creation that is repeated with it, also by another
 	// process, return the first one's sandbox. Empty uses one of its own.
+	// With a Key, Create never stops the sandbox: another process may use it.
 	Key string
 }
 
@@ -83,7 +84,9 @@ type Sandbox struct {
 }
 
 // Create asks for a sandbox and waits until it runs. When ctx ends first,
-// or the sandbox does not come up, Create stops it.
+// or the sandbox does not come up, Create stops it, unless o.Key is set. That
+// one stays until its TTL ends: call Create again with the same Key to get
+// it, or find it with Sandboxes and stop it.
 func (c *Client) Create(ctx context.Context, o Order) (*Sandbox, error) {
 	var info Info
 	in := struct {
@@ -96,6 +99,9 @@ func (c *Client) Create(ctx context.Context, o Order) (*Sandbox, error) {
 	}
 	s := c.Sandbox(info.ID)
 	if err := s.ready(ctx, info); err != nil {
+		if o.Key != "" {
+			return nil, err
+		}
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		return nil, errors.Join(err, s.Stop(stop))
@@ -203,6 +209,16 @@ func (s *Sandbox) Download(ctx context.Context, path string) (io.ReadCloser, err
 		return nil, err
 	}
 	return res.Body, nil
+}
+
+// RealPath returns where a path leads, without any symbolic link. What does
+// not exist yet is given beneath the directory that does. ErrNotFound is a
+// link that leads nowhere. The answer is the sandbox's, and holds until
+// something there changes a link.
+func (s *Sandbox) RealPath(ctx context.Context, path string) (string, error) {
+	var out struct{ Path string }
+	err := s.c.call(ctx, http.MethodGet, s.path("/files/real?path="+url.QueryEscape(path)), "", nil, &out, 0)
+	return out.Path, err
 }
 
 // Remove deletes a file.
