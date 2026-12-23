@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
+Released as `v0.9.0`.
+
 ### Changed
 
 - **Breaking:** sandboxes carry the neutral labels `isle-owner=atoll`, `isle-request` and `isle-template` instead of `atoll-request` and `atoll-template`, and lookups find only those of the owner `atoll`. Atoll and berth can now share an OpenSandbox server without mistaking each other's sandboxes.
@@ -18,8 +22,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
   An idempotency key used before the upgrade returns `ErrStale` afterwards, as after any change of backend. The isle changelog has a command that lists what is left on the server.
 - An embedded `Service` finds a custom provider's backend through `isle.Identifier`; an existing `BackendID() string` method satisfies it. The template revision hashes `Spec.Require`, whose fields changed: on the first start queued leases are retired as superseded, and running ones can be released but not used for new commands.
-- Requires the next isle and isle/opensandbox releases.
-- `github.com/luminyra/ward/authz` is a module of its own, and atoll no longer requires all of ward. Release ward/authz and cask/casktest first, then `go get` both and run `go mod tidy`: until the `go.mod` file requires them, atoll builds only with the workspace's `go.work`.
+- Requires isle v0.5.0 and isle/opensandbox v0.3.0.
+- `github.com/luminyra/ward/authz` is a module of its own, and atoll no longer requires all of ward.
 - The log entry of a request that fails also carries `trans.status`, `public` and a stack trace in its `error` group. The answers are the same.
 
 ## [0.8.1] - 2026-12-22
