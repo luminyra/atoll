@@ -2,128 +2,106 @@
 
 # Atoll
 
-A loopback service and embeddable controller for one immutable template per
-PostgreSQL schema. Go 1.27, Docker and the
-[Isle prerequisites](https://github.com/luminyra/isle#readme) are required.
+Short-lived sandboxes for the people and agents of your [Ward](https://github.com/luminyra/ward) apps. A caller picks a template that an operator published, gets a sandbox of their own, runs commands and moves files in it, and atoll makes sure that it ends. Sandboxes run in [OpenSandbox](https://github.com/alibaba/OpenSandbox) through [isle](https://github.com/luminyra/isle).
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/atoll/cover.webp" alt="A red sailboat enters a turquoise lagoon through a gap in the reef." width="640"></p>
 
-## Reproduce
+> **For code of people you trust.** Sandboxes are containers and share the kernel of their machine. atoll does not support code of external users, and does not start until its configuration says `users = "internal"`. Run it on a Linux machine with nothing else on it, as [deploy/README.md](deploy/README.md) describes.
 
-```sh
-docker pull alpine:3.23
-docker pull opensandbox/execd:v1.1.0
-make check
-git clone https://github.com/luminyra/isle.git ../isle
-sh ../isle/opensandbox/local.sh sh integration.sh -v
-```
+## What it does
 
-Expect TestRecovery and TestLocal to pass. The first injects provider failures,
-uses a real Crew Hub with memory storage and races twelve applicants. The
-second uses real Docker, OpenSandbox, PostgreSQL, the HTTP handler, Tick and
-Ward HTTP decisions backed by live role tables and simulated login identities. Two submissions yield the same ID. A command
-reads back atoll. The test reconstructs the service, shortens the database
-lease to one second and checks for provider absence and a free slot.
-Scripts remove temporary service data and the PostgreSQL container. See Isle
-for cleanup after interruption. A deployed Worker is not exercised.
+- **Templates with versions.** Image, size, lifetime, network and who may use it. A new version serves new sandboxes; those that run keep theirs. Roll back, disable, or revoke a version with its sandboxes.
+- **Long commands.** They run in the background and outlive the caller and atoll itself. Read the output from any position, wait, or cancel a command with its children.
+- **Files.** Upload, download, list and remove, up to 512 MiB each.
+- **Networks closed by default.** A template opens single domains or the public Internet; never an internal network, the machine or another sandbox. No sandbox is handed out before `atoll verify` has shown that this holds, nor before its own policy is in force.
+- **Quotas** on sandboxes, CPUs and memory, for each organization or person and for the whole machine.
+- **No leaks.** Every sandbox is a lease in PostgreSQL. A creation or a command is never repeated after a crash, and a place in the quota is free again only when the sandbox is known to be gone, or cannot be there any more.
 
 <p align="center"><a href="https://images.luminyra.dev/luminyra/github/atoll/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/atoll/demo.webp" alt="Twelve applicants compete for one sandbox lease. After a failed deletion the slot remains reserved. Once the provider confirms the instance is gone, the next applicant can use it." width="760"></a></p>
 
-## Configuration and example
+## Use it from Go
 
-Run `go run ./cmd/atoll` with ATOLL_DATABASE_URL for a dedicated PostgreSQL
-database, ATOLL_WARD_ORIGIN, ATOLL_PROVIDER=opensandbox (the only provider),
-ATOLL_PROVIDER_KEY, ATOLL_TEMPLATE (immutable revision), ATOLL_IMAGE,
-and ATOLL_ORIGIN (OpenSandbox origin). The defaults
-allow one sandbox per app and organization or individual, one CPU, 256 MiB
-and 15 minutes; change them with ATOLL_LEASES_LIMIT, ATOLL_CPU,
-ATOLL_MEMORY_MIB and ATOLL_LEASES_TTL. The API listens on ATOLL_ADDR
-(127.0.0.1:9148) and `/livez`, `/readyz` and `/metrics` on
-ATOLL_INTERNAL_ADDR (127.0.0.1:9149). Every setting can also come from a
-flag or the TOML file that `-config` or ATOLL_CONFIG names;
-`go run ./cmd/atoll -h` lists them, and `atoll check` validates them. Set
-ATOLL_TELEMETRY_OTLP_ENDPOINT to export traces, metrics and logs. Errors
-are `application/problem+json` responses. Use trusted builders and images. No private network guarantee.
-Ward must expose authz and assign sandbox_builder in the app and current
-organization. Never include tokens or secrets in images, task data or logs.
+The [SDK](sdk) needs the standard library alone:
 
-**Discovery and service identity.** With `[discovery]`
-(ATOLL_DISCOVERY_ENABLED, ATOLL_DISCOVERY_ADDRESS such as `atoll:9148`,
-ATOLL_DISCOVERY_CONSUL_ADDR), atoll registers its API in Consul as `atoll`
-while it is ready and withdraws it before it drains, and
-`ward_origin = "disc:///ward-http"` reaches Ward's HTTP instances by name.
-With `[identity]` (a [seal/workload](https://github.com/luminyra/seal/tree/main/workload)
-certificate, key and the platform's authorities), the API serves mutual TLS
-as `spiffe://<trust_domain>/atoll`, and atoll calls Ward with its
-certificate and, with `identity.tokens.client_secret`, a service token; Ward
-then admits only coffer and atoll to its delegation API. Calls to Ward get a
-span, retries and a breaker either way.
+```go
+import atoll "github.com/luminyra/atoll/sdk"
 
-```sh
-base=http://127.0.0.1:9148/v1/leases
-curl -H "Authorization: Bearer $WARD_TOKEN" -H "Idempotency-Key: demo1" -X POST "$base"
-# Set id to the returned ID, then poll until Actual is running.
-curl -H "Authorization: Bearer $WARD_TOKEN" "$base/$id"
-curl -H "Authorization: Bearer $WARD_TOKEN" -d '{"Command":"pwd"}' "$base/$id/exec"
-curl -H "Authorization: Bearer $WARD_TOKEN" -X DELETE "$base/$id"
+client, err := atoll.New(atoll.Config{URL: "https://atoll.internal", Token: machine.Token})
+box, err := client.Create(ctx, atoll.Order{Template: "python"})
+defer box.Stop(context.WithoutCancel(ctx))
+
+err = box.Upload(ctx, "/work/main.py", file)
+cmd, err := box.Start(ctx, atoll.Run{Command: "python main.py", Dir: "/work"})
+_, err = io.Copy(os.Stdout, cmd.Stream(ctx, 0))
+result, err := cmd.Wait(ctx)
 ```
 
-OpenSandbox supports short commands. For long-lived workers embed Service
-with a persistent Crew Hub. A trusted gateway calls Attach after worker
-authentication, uses the lease ID as executor and calls Record with the
-active session and a result reference. Crew fences reconnects. Desired gone
-rejects results immediately. Sweep closes the session before deletion.
-The standalone controller does not expose a public Worker gateway.
+`machine` is a `MachineTokens` of [ward/sdk](https://github.com/luminyra/ward/tree/main/sdk), which signs a machine in; a user's access token works as well.
 
-**Commands.** Every use case of Service (Apply, Get, Stop, Exec, Attach,
-Record, ResolveAbsent and the Reconcile of each lease in Sweep) and every
-transition of a lease (Expire, Retire, Claim, Abandon, Observe, DeferLookup,
-MarkMissing, Release, ConfirmAbsent) is a [writ](https://github.com/luminyra/writ)
-command named like `leases.Apply` or `leases.Claim`. Config.Layers wrap them
-all, outermost first; the standalone service passes `otelwrit.Middleware`, so
-each gets a span and `writ.call.duration`. Each use case writes one record to
-slog's default logger: debug on success, info when atoll refuses it with a
-4xx answer, error otherwise. Provider and Crew calls run outside
-transactions, and a transition changes a lease only while it is still in the
-state it was read in.
+A [keel](https://github.com/luminyra/keel) agent works in the sandbox with the [tools](tools) Bash, BashOutput, KillShell, Read, Write and Edit, while it runs outside itself. They have the names and arguments of keel's own, so its permission rules hold for them:
 
-## Backends and recovery
+```go
+import "github.com/luminyra/atoll/tools"
 
-Cask applies `migrations/0001_init.sql` at startup. Built-in adapters bind a
-lease to the provider kind, endpoint and owner; atoll's sandboxes carry the
-label `isle-owner=atoll`, which tells them from those of other applications
-on the same server. Set a
-stable ATOLL_BACKEND_ID for accounts or clusters sharing an endpoint.
-Custom providers must supply Config.BackendID or implement isle.Identifier.
-Do not put secrets in these identifiers.
-
-Mismatched active backends block startup. A changed
-template on the same backend can stop and reclaim old leases. Queued work
-from a superseded revision is retired without starting it. New short tasks
-require the current revision. Use immutable image digests.
-
-A claim becomes uncertain before dispatch. Lookup by lease UUID backs off
-from one second to 256 seconds. Three unsuccessful checks raise a warning
-and place the lease in the operator list. Retry continues. A later match
-is adopted and reclaimed if expired. No automatic replacement is created.
-
-Run these commands with the matching provider configuration and dedicated
-operator database login. Use a tracked incident ID without secrets.
-
-```sh
-go run ./cmd/atoll review
-go run ./cmd/atoll resolve-absent "$LEASE" "$CHECKS" "$CASE_ID"
+agent := &keel.Agent{Model: model, Tools: tools.All(tools.Options{Sandbox: box}), Dir: "/work"}
 ```
 
-Only resolve after independently verifying no live instance or in-flight
-creation. The command requires expiry, repeated checks, an unchanged review
-count, a last missing result and a fresh missing lookup. It records the
-database login, evidence reference and time in lease_resolutions in the
-same transaction that releases quota. Permissions failures never count as
-confirmation of absence. For an embedded operator console use OpenReviewer.
-The tenant API does not expose these operations.
+## HTTP API
 
-To roll back, stop admission, drain all leases, verify provider inventory
-and stop the scheduler. Retain audit tables. Do not run an older controller
-against live leases after changing provider. Reconcile restored backups
-against provider inventory before reopening.
+Every request carries `Authorization: Bearer` and a Ward access token. Errors are `application/problem+json`. What is not the caller's own answers like what does not exist, with 403.
+
+| Request | |
+|---|---|
+| `GET /v1/templates` | The templates the caller may use |
+| `POST /v1/leases` | Create a sandbox: `{"template","ttl_seconds","env"}`, with an `Idempotency-Key` |
+| `GET /v1/leases`, `GET /v1/leases/{id}` | The caller's sandboxes |
+| `POST /v1/leases/{id}/extend` | `{"ttl_seconds"}` from now, up to the template's `max_ttl` |
+| `DELETE /v1/leases/{id}` | End it |
+| `POST /v1/leases/{id}/commands` | Start `{"command","dir","env","timeout_seconds"}`, with an `Idempotency-Key` |
+| `GET /v1/leases/{id}/commands`, `GET …/commands/{cid}?wait=30s` | The commands; one of them, once it ended or `wait` is over |
+| `GET …/commands/{cid}/output?cursor=0&wait=30s` | `{"data","cursor","done"}`: output from a position, in base64, and the next position |
+| `POST …/commands/{cid}/cancel` | End it with its children |
+| `PUT`, `GET`, `DELETE /v1/leases/{id}/files?path=/work/a` | Write, read, remove a file |
+| `GET /v1/leases/{id}/files/list?dir=/work` | What a directory holds |
+
+```sh
+base=http://127.0.0.1:9148/v1/leases; auth="Authorization: Bearer $WARD_TOKEN"
+curl -H "$auth" -H 'Idempotency-Key: one' -d '{"template":"python"}' "$base"
+curl -H "$auth" "$base/$id"                       # until its state is running
+curl -H "$auth" -H 'Idempotency-Key: c1' -d '{"command":"python -V"}' "$base/$id/commands"
+curl -H "$auth" "$base/$id/commands/$cid?wait=30s"
+curl -H "$auth" -X DELETE "$base/$id"
+```
+
+A command ends as `succeeded`, `failed`, `timed_out` or `canceled`, or as `unknown` when atoll lost track of it. An unknown command may have run: atoll does not start it again, and its caller decides.
+
+Creating and extending needs the Ward role `sandbox_builder`, in the app and in the organization the caller acts in, which atoll asks Ward for each time. Everything else needs a valid token of the one who created the sandbox. Losing the role, or being disabled, thus ends new sandboxes at once, and the use of old ones when the token expires.
+
+## Operate it
+
+[deploy/README.md](deploy/README.md) goes through a deployment, with samples of every file. In short:
+
+```sh
+atoll -config atoll.toml                     # serve
+atoll verify                                 # try the isolation of the backend; needed before the first sandbox
+atoll template publish template.toml         # also list, rollback, disable, enable, revoke
+atoll quota set APP/org/ORG 10 16 32768      # sandboxes, CPUs, MiB; clear takes it back
+atoll review                                 # leases whose sandbox nobody can find
+```
+
+`atoll -h` lists every setting, each a flag, an `ATOLL_` variable or a line of the TOML file. `/livez`, `/readyz` and `/metrics` are on `internal.addr`. The metrics `atoll.leases`, `atoll.lease.start.duration`, `atoll.lease.refusals` and `atoll.disk.free` tell how full it is and why it refuses. With `[discovery]` atoll registers in Consul and finds Ward by name, and with `[identity]` it serves mutual TLS and proves itself to Ward. Operators' changes are recorded, in the transaction that makes them, in a chained audit trail of [wake](https://github.com/luminyra/wake).
+
+Known limits, which the deployment guide explains: one sandbox can fill the disk of all where Docker does not enforce a disk limit; templates cannot open internal networks; a process that leaves its process group survives a cancel until the sandbox ends.
+
+## Embed it
+
+`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob` and `DiskJob` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
+
+## Test it
+
+```sh
+make check                    # unit tests, and the controller on a PostgreSQL in Docker
+sh integration/run.sh -v      # acceptance: real OpenSandbox, Ward, PostgreSQL and a keel agent
+```
+
+The acceptance tests need [uv](https://docs.astral.sh/uv/), start up to four sandboxes of 128 MiB at a time and take about six minutes. `ATOLL_TEST_LONG=10m sh integration/run.sh -timeout 20m -run TestLongCommand` runs the long command for ten.

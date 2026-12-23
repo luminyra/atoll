@@ -28,9 +28,22 @@ func observer(ins *telemetry.Instruments) atoll.Observer {
 	}
 }
 
-// watch reports how many leases are in each state when metrics are read.
+// watch reports how many leases are in each state, and the free disk space
+// under them, when metrics are read.
 func watch(ins *telemetry.Instruments, s *atoll.Service) error {
-	_, err := ins.MeterProvider().Meter(scope).Int64ObservableGauge("atoll.leases", metric.WithUnit("{lease}"),
+	_, err := ins.MeterProvider().Meter(scope).Int64ObservableGauge("atoll.disk.free", metric.WithUnit("By"),
+		metric.WithDescription("Free space of the disk under the sandboxes when it was last read. Missing when no reading is recent."),
+		metric.WithInt64Callback(func(ctx context.Context, o metric.Int64Observer) error {
+			free, ok, err := s.FreeDisk(ctx)
+			if err == nil && ok {
+				o.Observe(free << 20)
+			}
+			return err
+		}))
+	if err != nil {
+		return err
+	}
+	_, err = ins.MeterProvider().Meter(scope).Int64ObservableGauge("atoll.leases", metric.WithUnit("{lease}"),
 		metric.WithDescription("Active leases by state."),
 		metric.WithInt64Callback(func(ctx context.Context, o metric.Int64Observer) error {
 			c, err := s.Counts(ctx)

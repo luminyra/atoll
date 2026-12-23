@@ -6,6 +6,34 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+atoll now offers what an agent needs to work in a sandbox. The API, the configuration and the schema all changed, and nothing converts a database of an earlier version: drain it and start with an empty one.
+
+### Added
+
+- Templates with versions, which operators publish, roll back, disable and revoke with `atoll template`. Each says its image, size, lifetime, network and who may use it.
+- Commands in the background, with output from any position, a timeout, and cancel. They outlive the caller and atoll.
+- Files: upload, download, list and remove.
+- Extension of a sandbox, up to its template's `max_ttl`.
+- Quotas on sandboxes, CPUs and memory for each tenant, with exceptions by `atoll quota`, and for the whole machine.
+- `GET /v1/templates` and `GET /v1/leases`.
+- The SDK `github.com/luminyra/atoll/sdk` and keel's tools `github.com/luminyra/atoll/tools`.
+- `atoll verify` tries whether the backend contains its sandboxes. The result is stored, and is needed before the first sandbox and after every change of the backend, its version or `network.hosts`.
+- The free disk space is read every `disk.interval`, and stops new sandboxes when it is low. Metrics: `atoll.disk.free`, `atoll.lease.start.duration` and `atoll.lease.refusals`.
+- An audit trail of operators' changes and of what atoll released by itself.
+- A deployment guide with samples, in `deploy`.
+
+### Changed
+
+- **Breaking:** creating a sandbox names a template. The settings `template`, `image`, `cpu`, `memory_mib` and `leases.ttl` are gone.
+- **Breaking:** `users = "internal"`, `network.hosts`, `auth.issuer` and `auth.apps` are required to serve. atoll does not support code of external users.
+- **Breaking:** `/exec` is gone; use `/commands`. JSON fields are in lower case with underscores.
+- **Breaking:** a sandbox belongs to who created it. Others of the same organization no longer see it.
+- atoll checks tokens with Ward's public keys, and asks Ward only for creations and extensions. Machines may call. It needs a ward with `POST /v1/authz/principals`.
+- Every sandbox has a network policy. It is ready only once the policy is in force, which is checked again every 30 seconds; without it, the sandbox is deleted.
+- Sandboxes are reconciled in parallel, so that a slow one does not hold up the others.
+- A lease whose creation has no known outcome is released ten minutes after its expiry when three lookups found nothing. `resolve-absent` remains for a backend that is lost.
+- Stopping a sandbox of one's own no longer needs a role.
+
 ## [0.9.0] - 2026-12-23
 
 Released as `v0.9.0`.

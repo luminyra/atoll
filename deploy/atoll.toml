@@ -1,0 +1,57 @@
+# atoll beside an OpenSandbox server on a machine of its own. README.md goes
+# through the deployment. Secrets come from the environment or, with _FILE
+# behind the name, from files: ATOLL_PROVIDER_KEY, OpenSandbox's API key, and
+# ATOLL_DATABASE_PASSWORD. Run atoll -h for every setting.
+
+# Whose code the sandboxes run. internal, people and agents that you trust, is
+# the only value there is: atoll does not support code of external users.
+users = "internal"
+
+addr = "127.0.0.1:9148" # put TLS in front, or use [identity]
+backend_id = "sandboxes-1" # a name of this OpenSandbox server; do not change it
+provider = "opensandbox"
+origin = "http://127.0.0.1:8080"
+isolation = "container"
+# atoll's own test sandboxes: Alpine 3.23, by its digest.
+probe_image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+
+# Ward, whose coffer_origin must be set, or it does not serve /v1/authz/, and
+# whose platform identity must be on, or its public rate limit holds atoll up.
+ward_origin = "https://ward.example.com"
+
+[auth]
+issuer = "https://ward.example.com"
+apps = ["01a2a2b4-0000-7000-8000-000000000000"] # the Ward apps whose users and machines may call
+
+[network]
+# Every address of this machine that is not in a private network, and what
+# else on the public Internet no sandbox may reach. Changing the list ends the
+# sandboxes that run, and asks for atoll verify again.
+hosts = ["203.0.113.10", "2001:db8::10"]
+
+[database]
+url = "postgres://atoll@db.example.com:5432/atoll?sslmode=verify-full"
+
+# Of one organization, or of a person without one. atoll quota set makes
+# exceptions.
+[leases]
+limit = 5
+cpu = 8
+memory_mib = 16384
+
+# Of all together: what this machine can bear, less what itself needs.
+[capacity]
+leases = 20
+cpu = 16
+memory_mib = 32768
+
+[commands]
+limit = 4       # at once in a sandbox
+output_mib = 64 # of a command
+
+[files]
+max_mib = 512
+
+[disk]
+interval = "5m"
+min_free_mib = 10240 # less admits no new sandboxes

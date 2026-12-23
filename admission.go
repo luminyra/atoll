@@ -57,15 +57,25 @@ func (s *Service) closed(ctx context.Context) (string, error) {
 	if s.c.Disk.Interval <= 0 {
 		return "", nil
 	}
-	free, err := s.db.Get[int64](ctx, "SELECT free_mib FROM disk_readings WHERE backend=@backend AND read_at>now()-@age*interval '1 second'",
-		cask.Args{"backend": s.backend, "age": 3 * s.c.Disk.Interval.Seconds()})
+	free, known, err := s.FreeDisk(ctx)
 	switch {
-	case errors.Is(err, cask.ErrNotFound):
-		return "disk", refuse(ErrClosed, "the free disk space is not known; try again in a minute")
 	case err != nil:
 		return "", err
+	case !known:
+		return "disk", refuse(ErrClosed, "the free disk space is not known; try again in a minute")
 	case free < s.c.Disk.MinFreeMiB:
 		return "disk", refuse(ErrClosed, "the disk is nearly full")
 	}
 	return "", nil
+}
+
+// FreeDisk returns the last reading of the free disk space under the
+// sandboxes in MiB, unless it is too old or there is none.
+func (s *Service) FreeDisk(ctx context.Context) (mib int64, known bool, err error) {
+	mib, err = s.db.Get[int64](ctx, "SELECT free_mib FROM disk_readings WHERE backend=@backend AND read_at>now()-@age*interval '1 second'",
+		cask.Args{"backend": s.backend, "age": 3 * s.c.Disk.Interval.Seconds()})
+	if errors.Is(err, cask.ErrNotFound) {
+		return 0, false, nil
+	}
+	return mib, err == nil, err
 }

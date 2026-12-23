@@ -74,9 +74,9 @@ var operations = map[string]operation{
 		if err != nil {
 			return nil, err
 		}
-		var d atoll.Definition
-		if err := toml.Unmarshal(data, &d); err != nil {
-			return nil, srv.UsageError(err)
+		d, err := definition(data)
+		if err != nil {
+			return nil, err
 		}
 		n, err := op.Publish(ctx, operator, d)
 		return map[string]any{"template": d.Name, "version": n}, err
@@ -118,6 +118,13 @@ var operations = map[string]operation{
 	"quota clear": {1, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		return nil, op.SetQuota(ctx, operator, args[0], nil)
 	}},
+}
+
+func definition(data []byte) (d atoll.Definition, err error) {
+	if err := toml.Unmarshal(data, &d); err != nil {
+		return d, srv.UsageError(err)
+	}
+	return d, nil
 }
 
 func number(s string) (int, error) {

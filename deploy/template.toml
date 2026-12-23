@@ -1,0 +1,22 @@
+# A template, published with
+#
+#   atoll template publish template.toml
+#
+# Publishing it again after a change makes a new version. Sandboxes that run
+# keep theirs.
+name = "python"
+# By its digest, so that a version always runs the same.
+image = "python@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+cpu = 2
+memory_mib = 2048
+disk_mib = 0 # a limit fails the creation, or is ignored, where Docker cannot enforce it
+default_ttl = "30m"
+max_ttl = "8h"
+
+# What the sandboxes reach. Nothing without either line; internal networks in
+# no case.
+domains = ["pypi.org", "files.pythonhosted.org"]
+# public = true # the whole Internet instead
+
+# Who may use it: a Ward app, or one organization of it as "APP/ORGANIZATION".
+allow = ["01a2a2b4-0000-7000-8000-000000000000"]

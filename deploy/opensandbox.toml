@@ -1,0 +1,47 @@
+# The OpenSandbox server 1.3.0 of atoll, on the sandboxes' machine:
+#
+#   OPENSANDBOX_SERVER_API_KEY=... uvx opensandbox-server@1.3.0 --config opensandbox.toml
+#
+# The settings that differ from OpenSandbox's own example are marked with !.
+# See README.md for why each matters.
+
+[server]
+host = "127.0.0.1"
+port = 8080
+max_sandbox_timeout_seconds = 86400
+
+[proxy]
+resolve_internal = false # !
+
+[log]
+level = "INFO"
+
+[runtime]
+type = "docker"
+execd_image = "opensandbox/execd:v1.1.0"
+
+[storage]
+allowed_host_paths = [] # no directory of the machine in a sandbox
+
+[store]
+type = "sqlite"
+path = "/var/lib/opensandbox/opensandbox.db" # !
+
+[docker]
+network_mode = "bridge"
+publish_host = "127.0.0.1" # ! the default publishes sandboxes, without authentication, on every address
+port_range_min = 40000
+port_range_max = 60000
+drop_capabilities = ["AUDIT_WRITE", "MKNOD", "NET_ADMIN", "NET_RAW", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_TIME", "SYS_TTY_CONFIG"]
+no_new_privileges = true
+apparmor_profile = "docker-default" # ! where the machine has AppArmor; empty otherwise
+seccomp_profile = ""                # Docker's default profile
+pids_limit = 1024                   # ! processes of one sandbox
+
+[ingress]
+mode = "direct"
+
+[egress]
+image = "opensandbox/egress:v1.1.7"
+mode = "dns+nft" # ! the default, dns, does not stop connections to addresses
+readiness_timeout_seconds = 30.0
