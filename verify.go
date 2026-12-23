@@ -187,6 +187,12 @@ func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress) (id stri
 func (s *Service) shell(ctx context.Context, id, line string) (string, error) {
 	p := s.c.Provider
 	c, err := p.Start(ctx, id, isle.Command{Line: line, Timeout: time.Minute})
+	if errors.Is(err, isle.ErrUnknown) {
+		// Rarely the agent answers without the command's ID. Tenants'
+		// commands never start again, but the probes may run twice.
+		slog.WarnContext(ctx, "atoll starts a probe's command again", slog.String("sandbox", id), slog.Any("error", err))
+		c, err = p.Start(ctx, id, isle.Command{Line: line, Timeout: time.Minute})
+	}
 	if err != nil {
 		return "", err
 	}
