@@ -1171,7 +1171,7 @@ func TestStopLeases(t *testing.T) {
 			t.Errorf("%+v: %d, %v", f, n, err)
 		}
 	}
-	for _, f := range []LeaseFilter{{ID: someLease}, {ID: bob.ID, Actor: "alice"}} {
+	for _, f := range []LeaseFilter{{ID: someLease}, {ID: bob.ID, Actor: "alice"}, {Actor: "alcie"}, {Tenant: "app/org/other"}, {Actor: "mallory", Tenant: "app/org/org"}} {
 		if n, err := s.StopLeases(ctx, "op", f); !errors.Is(err, isle.ErrMissing) || n != 0 {
 			t.Errorf("%+v: %d, %v", f, n, err)
 		}
@@ -1184,6 +1184,9 @@ func TestStopLeases(t *testing.T) {
 	}
 	if n, err := s.StopLeases(ctx, "op", LeaseFilter{Actor: "alice", Tenant: "app/org/org"}); err != nil || n != 1 {
 		t.Fatal(n, err)
+	}
+	if n, err := s.StopLeases(ctx, "op", LeaseFilter{Actor: "alice"}); err != nil || n != 0 {
+		t.Errorf("all of one end already: %d, %v", n, err)
 	}
 	if _, err := s.Start(ctx, "alice", one.ID, "late", Run{Command: "true"}); !errors.Is(err, ErrStale) {
 		t.Errorf("a command in a stopped sandbox: %v", err)

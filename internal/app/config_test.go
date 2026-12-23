@@ -134,6 +134,8 @@ func TestLoadRejectsUnsafeSettings(t *testing.T) {
 		{"a remote origin", map[string]string{"ORIGIN": "https://sandbox.example"}, "allow_remote_origin"},
 		{"a private origin", map[string]string{"ORIGIN": "https://10.0.0.5:8080"}, "allow_remote_origin"},
 		{"a remote origin, confirmed", map[string]string{"ORIGIN": "https://sandbox.example", "ALLOW_REMOTE_ORIGIN": "true"}, ""},
+		{"a remote origin in the clear", map[string]string{"ORIGIN": "http://10.0.0.5", "ALLOW_REMOTE_ORIGIN": "true"}, "must be https"},
+		{"one that looks local", map[string]string{"ORIGIN": "http://127.0.0.1.example.com:8080", "ALLOW_REMOTE_ORIGIN": "true"}, "must be https"},
 		{"every address", map[string]string{"ADDR": ":9148"}, "behind_tls_proxy"},
 		{"every IPv4 address", map[string]string{"ADDR": "0.0.0.0:9148"}, "behind_tls_proxy"},
 		{"a private address", map[string]string{"ADDR": "10.0.0.5:9148"}, "behind_tls_proxy"},

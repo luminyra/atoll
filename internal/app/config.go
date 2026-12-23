@@ -60,7 +60,7 @@ type Config struct {
 	// AllowRemoteOrigin confirms that the only way to an Origin elsewhere is
 	// a proxy that checks the OPEN-SANDBOX-API-KEY header or client
 	// certificates.
-	AllowRemoteOrigin bool `toml:"allow_remote_origin" env:"ALLOW_REMOTE_ORIGIN" usage:"confirms that a proxy in front of a remote origin checks the API key of every request"`
+	AllowRemoteOrigin bool `toml:"allow_remote_origin" env:"ALLOW_REMOTE_ORIGIN" usage:"confirms that a proxy in front of a remote https origin checks the API key of every request"`
 	// Isolation is how the OpenSandbox server isolates its sandboxes, which
 	// it does not report: container or kata. gVisor is not possible, since
 	// OpenSandbox cannot restrict the network of its sandboxes.
@@ -174,6 +174,9 @@ func (c Config) Validate() error {
 		veto.When(c.Provider == "opensandbox", veto.Field("origin", c.Origin, veto.Required, func(s string) error {
 			if s != "" && !c.localOrigin() && !c.AllowRemoteOrigin {
 				return veto.Fail("REMOTE_ORIGIN", "must be on loopback: OpenSandbox lets whoever reaches it into the sandboxes without a key; allow_remote_origin confirms a proxy that checks it")
+			}
+			if u, err := url.Parse(s); s != "" && !c.localOrigin() && (err != nil || u.Scheme != "https") {
+				return veto.Fail("PLAINTEXT", "must be https if it is not on loopback: the API key, commands and files would cross the network in the clear")
 			}
 			return nil
 		})),

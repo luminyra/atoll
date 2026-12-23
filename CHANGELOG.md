@@ -20,7 +20,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - `atoll verify` tries whether the backend contains its sandboxes. The result is stored, and is needed before the first sandbox and after every change of the backend, its version or `network.hosts`.
 - The free disk space is read every `disk.interval`, and stops new sandboxes when it is low. Metrics: `atoll.disk.free`, `atoll.lease.start.duration` and `atoll.lease.refusals`.
 - An audit trail of operators' changes and of what atoll released by itself.
-- `atoll lease list` and `atoll lease stop ID | --actor | --tenant` for operators, with a record of each end in the audit trail. The sandboxes of somebody who lost access run on until they expire; this ends them.
+- `atoll lease list` and `atoll lease stop ID | --actor | --tenant` for operators, with a record of each end in the audit trail. The sandboxes of somebody who lost access run on until they expire; this ends them. Stopping fails if no active lease matches.
 - `GET /v1/leases/{id}/files/real` and the SDK's `RealPath` tell where a path leads.
 - A deployment guide with samples, in `deploy`, the images by digest and the OpenSandbox server with a hash of all it installs.
 
@@ -31,7 +31,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - **Breaking:** `/exec` is gone; use `/commands`. JSON fields are in lower case with underscores.
 - **Breaking:** a sandbox belongs to who created it. Others of the same organization no longer see it.
 - **Breaking:** `network.hosts` takes no addresses of examples, and private ones alone only with `network.no_public_address`. `atoll verify` also finds addresses of the machine that are missing, and prints those it tried.
-- **Breaking:** an `origin` that is not on loopback needs `allow_remote_origin`, because OpenSandbox's proxy into the sandboxes checks no key. An `addr` that is not on loopback needs `[identity]` or `behind_tls_proxy`.
+- **Breaking:** an `origin` that is not on loopback needs `allow_remote_origin` and `https`, because OpenSandbox's proxy into the sandboxes checks no key. An `addr` that is not on loopback needs `[identity]` or `behind_tls_proxy`.
 - **Breaking:** no sandbox is admitted unless `atoll verify` finds that processes and memory are limited, and either that a disk limit holds everywhere or `disk.separate_partition` is set. It tries `/opt/opensandbox` and a file mounted by Docker too.
 - `atoll verify` fails if sandboxes reach their name servers, which OpenSandbox opens on every port. Name public ones in `network.hosts`.
 - `probe_image` defaults to a digest.

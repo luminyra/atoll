@@ -14,8 +14,8 @@ require (
 	github.com/luminyra/disc/consul v0.6.0
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/ioc v0.4.1
-	github.com/luminyra/isle v0.5.0
-	github.com/luminyra/isle/opensandbox v0.3.0
+	github.com/luminyra/isle v0.5.1-0.20261223170500-a06463a79ecd
+	github.com/luminyra/isle/opensandbox v0.3.1-0.20261223170500-a06463a79ecd
 	github.com/luminyra/obs/otelcask v0.1.5
 	github.com/luminyra/obs/otelresil v0.3.1
 	github.com/luminyra/obs/oteltick v0.1.2
@@ -29,7 +29,7 @@ require (
 	github.com/luminyra/trans v0.8.0
 	github.com/luminyra/veto v0.4.0
 	github.com/luminyra/wake v0.3.0
-	github.com/luminyra/ward/authz v0.1.0
+	github.com/luminyra/ward/authz v0.2.0
 	github.com/luminyra/ward/sdk v0.9.0
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0

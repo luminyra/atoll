@@ -4,6 +4,8 @@ atoll runs sandboxes for **people and agents that you trust**, on **a Linux mach
 
 **Code of external users is not supported.** Containers share the kernel of the machine: whoever finds a hole in it leaves the sandbox and controls the machine, with every other sandbox on it. An agent that you trust may be talked into running something hostile, and this setup is meant to hold that in; it is not meant for people who attack it on purpose. That takes a virtual machine for each sandbox, such as Kata Containers, which atoll does not verify yet. `users = "internal"` in atoll's configuration confirms that you read this. atoll does not start without it, and takes no other value.
 
+**This setup is not ready for production until you have checked it on your machine.** It was developed and tested on a Mac with Docker in a virtual machine. The whole of it has never run on Linux. Go through [Before going live](#5-before-going-live) on the target machine first.
+
 ## 1. The machine
 
 - Nothing else runs on it: no database, no Ward, no Coffer, no CI. No credentials lie on it but atoll's own. The OpenSandbox server controls Docker, which makes it root.
@@ -63,7 +65,7 @@ nmap -Pn -p 40000-60000 THE_MACHINE   # must find no open port
 atoll and OpenSandbox belong on one machine, and `origin` on loopback: atoll refuses any other. **The API key does not protect the sandboxes.** OpenSandbox checks it when sandboxes are listed, created and deleted, but not on `/v1/sandboxes/{id}/proxy/`, where whoever knows an ID runs commands as root and reads files. If they must be apart, let the server listen on loopback all the same and either
 
 - lead a tunnel, such as WireGuard or SSH, from a loopback port of atoll's machine to it, or
-- put a reverse proxy with TLS in front that refuses every request without the right `OPEN-SANDBOX-API-KEY` header, which atoll sends with each, or without a client certificate; then set `allow_remote_origin = true`.
+- put a reverse proxy with TLS in front that refuses every request without the right `OPEN-SANDBOX-API-KEY` header, which atoll sends with each, or without a client certificate; then set `allow_remote_origin = true`. The origin must then be `https`: over `http`, the API key, every command and every file would cross the network in the clear, and atoll refuses it.
 
 `atoll verify` compares `network.hosts` with the addresses of the machine it runs on if `origin` is on loopback. With a tunnel or a proxy it does not know the right ones: compare them yourself.
 
@@ -96,6 +98,22 @@ After that atoll asks the backend for the policy of each sandbox, before anyone 
 
 Keep the login that runs the operators' commands apart from the one that atoll serves with: its name is what the audit trail shows.
 
+## 5. Before going live
+
+None of this has been done for you: the tests ran on a Mac. Do it on the Linux machine that will serve, with its final configuration.
+
+- [ ] Run `atoll verify`. `network`, `peers` and `resources` must be true, and `limits` without warnings.
+- [ ] Run the acceptance tests of this repository there, before the machine serves anybody: `ATOLL_TEST_LONG=10m sh integration/run.sh -timeout 40m -v`. They take a quarter of an hour, start servers of their own, and fail if any other OpenSandbox sandbox is on the machine.
+- [ ] Compare `tried` in the output of `atoll verify` with the real addresses of the machine, and with those that a router or the cloud translates to it. A wrong address passes: atoll cannot tell it from one that is blocked.
+- [ ] If the machine uses public name servers, put them into `network.hosts` and check that a sandbox still resolves names. This was tested with a simulated name server only.
+- [ ] Give Docker's data a partition of its own, then set `disk.separate_partition = true`, and limit the size of Docker's logs. The setting is your word: atoll does not check the partition.
+- [ ] Scan the machine from another one while a sandbox runs. No port of a sandbox may answer.
+- [ ] Check that OpenSandbox listens on loopback only, and that nobody but operators can log in.
+- [ ] Turn on the platform identity between atoll and Ward, and create a sandbox through it. This has not been tested together.
+- [ ] Check the firewall rules above, if you use them. They have not been tested.
+
+Later, after every change of the agent's, the sidecar's or the probe image, run `atoll verify` again by hand. atoll does not notice such a change.
+
 ## What to know
 
 ### Network
@@ -124,7 +142,10 @@ atoll checks tokens with Ward's public keys and asks Ward itself for creations a
 ```sh
 atoll lease list --actor user_…            # or --tenant APP/org/ORGANIZATION
 atoll lease stop --actor user_…            # or one ID, or --tenant
+atoll lease stop --actor machine_…         # for a machine
 ```
+
+The ID of a user starts with `user_`, that of a machine with `machine_`. **If no active sandbox matches, `atoll lease stop` stops nothing and fails** with a status other than 0: the ID may be mistyped, or there is nothing left to stop. `atoll lease list` tells.
 
 Disable them in Ward first, or they may start another. Each end is in the audit trail as `lease.stop`, with the operator's name, and the lease's `end_reason` is `operator`. `atoll template revoke` ends every sandbox of a template's version, whoever it belongs to.
 

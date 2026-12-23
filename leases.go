@@ -116,11 +116,13 @@ func (h stopper) Handle(ctx context.Context, in stopLeases) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if len(ended) == 0 && in.ID != "" {
-		// One that ends already is as asked; any other is a mistake.
-		_, err := h.s.db.Get[string](ctx, "SELECT id FROM leases WHERE "+where, args)
+	if len(ended) == 0 {
+		// Those that end already are as asked. If there is none, the ID may be
+		// mistyped, and whoever stops somebody's sandboxes must not take it for
+		// done.
+		_, err := h.s.db.Get[string](ctx, "SELECT id FROM leases WHERE "+where+" LIMIT 1", args)
 		if errors.Is(err, cask.ErrNotFound) {
-			return 0, refuse(isle.ErrMissing, "no such active lease")
+			return 0, refuse(isle.ErrMissing, "no active lease matches, and none was stopped: check the ID with atoll lease list")
 		}
 		return 0, err
 	}

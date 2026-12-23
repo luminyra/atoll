@@ -545,6 +545,9 @@ func TestOperatorStops(t *testing.T) {
 	if len(leases) != 2 || !strings.Contains(actor, w.people["alice"].id) {
 		t.Fatalf("listed %s", out)
 	}
+	if out, err := w.command("lease", "stop", "--actor=x"+actor); err == nil || !strings.Contains(out+err.Error(), "no active lease matches") {
+		t.Errorf("stopping nobody's: %v %s", err, out)
+	}
 	if out, err := w.command("lease", "stop", "--actor="+actor); err != nil || !strings.Contains(out, `"leases_ended": 1`) {
 		t.Fatal(out, err)
 	}
