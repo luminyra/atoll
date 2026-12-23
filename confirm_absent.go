@@ -1,6 +1,10 @@
 package atoll
 
-import "context"
+import (
+	"context"
+
+	"github.com/luminyra/cask"
+)
 
 // confirmAbsent is the input of ConfirmAbsent, as ResolveAbsent checked it.
 type confirmAbsent resolveAbsent
@@ -11,14 +15,17 @@ type confirmAbsent resolveAbsent
 type confirm struct{ s *Service }
 
 func (h confirm) Handle(ctx context.Context, in confirmAbsent) (struct{}, error) {
-	tx := h.s.db.Conn(ctx)
-	res, err := tx.ExecContext(ctx, "UPDATE leases SET actual='gone',desired='gone',retry_at=NULL WHERE "+eligible, in.ID, h.s.backend, in.Checks)
+	args := cask.Args{"id": in.ID, "backend": h.s.backend, "checks": in.Checks}
+	res, err := h.s.db.Exec(ctx, "UPDATE leases SET actual='gone',desired='gone',end_reason='absent',ended_at=now(),retry_at=NULL WHERE "+eligible, args)
 	if err != nil {
 		return struct{}{}, err
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return struct{}{}, ErrStale
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO lease_resolutions(lease_id,operator_id,evidence_ref,checks) VALUES($1,$2,$3,$4)", in.ID, in.Operator, in.Evidence, in.Checks)
-	return struct{}{}, err
+	if _, err = h.s.db.Exec(ctx, "INSERT INTO lease_resolutions(lease_id,operator_id,evidence_ref,checks) VALUES(@id,@operator,@evidence,@checks)",
+		cask.Args{"id": in.ID, "operator": in.Operator, "evidence": in.Evidence, "checks": in.Checks}); err != nil {
+		return struct{}{}, err
+	}
+	return struct{}{}, h.s.record(ctx, in.Operator, "lease.resolve_absent", "lease", in.ID, map[string]any{"evidence": in.Evidence, "checks": in.Checks})
 }

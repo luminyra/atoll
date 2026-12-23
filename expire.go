@@ -1,6 +1,10 @@
 package atoll
 
-import "context"
+import (
+	"context"
+
+	"github.com/luminyra/cask"
+)
 
 // expireLease is the input of Expire.
 type expireLease struct{ ID string }
@@ -9,6 +13,7 @@ type expireLease struct{ ID string }
 // to end, in the same statement.
 type expire struct{ s *Service }
 
-func (h expire) Handle(ctx context.Context, in expireLease) (Lease, error) {
-	return scan(h.s.db.Conn(ctx).QueryRowContext(ctx, `UPDATE leases SET desired=CASE WHEN expires<=now() THEN 'gone' ELSE desired END WHERE id=$1 RETURNING `+columns, in.ID))
+func (h expire) Handle(ctx context.Context, in expireLease) (lease, error) {
+	return h.s.db.Get[lease](ctx, `UPDATE leases SET end_reason=CASE WHEN expires<=now() AND desired='running' THEN 'expired' ELSE end_reason END,
+ desired=CASE WHEN expires<=now() THEN 'gone' ELSE desired END WHERE id=@id RETURNING `+columns, cask.Args{"id": in.ID})
 }

@@ -1,0 +1,71 @@
+package atoll
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/luminyra/cask"
+)
+
+// versionAge is how long the backend's version is taken for granted.
+const versionAge = time.Minute
+
+// backendVersion returns the version of the provider's software, asked at
+// most once a versionAge.
+func (s *Service) backendVersion(ctx context.Context) (string, error) {
+	s.version.Lock()
+	defer s.version.Unlock()
+	if s.version.value != "" && time.Since(s.version.at) < versionAge {
+		return s.version.value, nil
+	}
+	v, err := s.c.Provider.Version(ctx)
+	if err != nil {
+		return "", fmt.Errorf("atoll: backend version: %w", err)
+	}
+	s.version.value, s.version.at = v, time.Now()
+	return v, nil
+}
+
+// open returns ErrClosed unless the latest Verify of this backend, in this
+// version and with these denied networks, found that sandboxes reach neither
+// denied networks nor each other, and the disk under them has room.
+func (s *Service) open(ctx context.Context) error {
+	_, err := s.closed(ctx)
+	return err
+}
+
+// Admits returns nil when atoll would admit a lease that fits, and else why
+// not.
+func (s *Service) Admits(ctx context.Context) error { return s.open(ctx) }
+
+// closed is open, with the reason for metrics.
+func (s *Service) closed(ctx context.Context) (string, error) {
+	v, err := s.backendVersion(ctx)
+	if err != nil {
+		return "backend", err
+	}
+	ok, err := s.db.Get[bool](ctx, `SELECT network AND peers FROM verifications WHERE backend=@backend AND backend_version=@version AND denied_hash=@denied
+ ORDER BY created_at DESC, id DESC LIMIT 1`, cask.Args{"backend": s.backend, "version": v, "denied": s.deniedHash})
+	if err != nil && !errors.Is(err, cask.ErrNotFound) {
+		return "", err
+	}
+	if !ok {
+		return "unverified", refuse(ErrClosed, "an operator must run atoll verify first")
+	}
+	if s.c.Disk.Interval <= 0 {
+		return "", nil
+	}
+	free, err := s.db.Get[int64](ctx, "SELECT free_mib FROM disk_readings WHERE backend=@backend AND read_at>now()-@age*interval '1 second'",
+		cask.Args{"backend": s.backend, "age": 3 * s.c.Disk.Interval.Seconds()})
+	switch {
+	case errors.Is(err, cask.ErrNotFound):
+		return "disk", refuse(ErrClosed, "the free disk space is not known; try again in a minute")
+	case err != nil:
+		return "", err
+	case free < s.c.Disk.MinFreeMiB:
+		return "disk", refuse(ErrClosed, "the disk is nearly full")
+	}
+	return "", nil
+}

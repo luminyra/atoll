@@ -17,7 +17,6 @@ import (
 	"github.com/luminyra/disc"
 	"github.com/luminyra/disc/consul"
 	"github.com/luminyra/ioc"
-	"github.com/luminyra/isle"
 	"github.com/luminyra/obs/otelcask"
 	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/oteltick"
@@ -28,6 +27,7 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/tick"
 	"github.com/luminyra/ward/authz"
+	ward "github.com/luminyra/ward/sdk"
 	"github.com/luminyra/writ"
 	"github.com/luminyra/writ/otelwrit"
 )
@@ -58,9 +58,18 @@ func Run(ctx context.Context, args []string, o Options) (err error) {
 		return err
 	}
 	var missing []error
-	for _, s := range [][2]string{{"ward_origin", cfg.WardOrigin}, {"template", cfg.Template}, {"image", cfg.Image}} {
-		if s[1] == "" {
-			missing = append(missing, fmt.Errorf("%s is required to serve", s[0]))
+	for _, s := range []struct {
+		name string
+		set  bool
+	}{
+		{"ward_origin", cfg.WardOrigin != ""},
+		{"auth.issuer", cfg.Auth.Issuer != ""},
+		{"auth.apps", len(cfg.Auth.Apps) > 0},
+		{"network.hosts, the addresses of the sandboxes' machine,", len(cfg.Network.Hosts) > 0},
+		{"users = \"internal\", which confirms that no code of external users runs here,", cfg.Users != ""},
+	} {
+		if !s.set {
+			missing = append(missing, fmt.Errorf("%s is required to serve", s.name))
 		}
 	}
 	if len(missing) > 0 {
@@ -69,6 +78,10 @@ func Run(ctx context.Context, args []string, o Options) (err error) {
 	logger := sl.New(out, cfg.Log, telemetry.LogMiddleware())
 	slog.SetDefault(logger)
 	logger.Info("atoll starting", slog.String("version", o.Version), slog.Any("config", Program(o.Lookup, out).Redact(cfg)))
+
+	if cfg.Isolation == "container" {
+		logger.Warn("sandboxes share the kernel of their machine: run only code and agents of people you trust, on a machine with nothing else on it")
+	}
 
 	c := ioc.New()
 	register(c, cfg, o, logger)
@@ -84,31 +97,34 @@ func Run(ctx context.Context, args []string, o Options) (err error) {
 	return s.lifecycle.Run(ctx)
 }
 
-// Review opens the trusted maintenance operations for the configured
-// backend, without migrating, and passes them to fn. args are the
-// command-line arguments after the review command; db lets fn identify the
-// operator.
-func Review(ctx context.Context, args []string, o Options, fn func(atoll.Reviewer, *cask.DB) error) error {
+// Operate opens the operators' part of atoll for the configured backend,
+// without migrating, and passes it to fn with the operator's name, their
+// database login. args are the command-line arguments after the command.
+func Operate(ctx context.Context, args []string, o Options, fn func(op atoll.Operator, operator string) error) error {
 	out := output(o)
 	cfg, err := Load(args, o.Lookup, out)
 	if err != nil {
 		return err
 	}
 	slog.SetDefault(sl.New(out, cfg.Log))
+	c, err := cfg.controller()
+	if err != nil {
+		return srv.UsageError(err)
+	}
 	db, err := open(cfg, nil)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	p, err := cfg.provider()
+	op, err := atoll.OpenOperator(ctx, db, c)
 	if err != nil {
-		return srv.UsageError(err)
+		return redact("cannot open this backend; start atoll once first", err, cfg)
 	}
-	reviewer, err := atoll.OpenReviewer(ctx, db, p, cfg.BackendID)
+	operator, err := db.Get[string](ctx, "SELECT session_user::text")
 	if err != nil {
-		return redact("cannot open reviewer for this backend", err, cfg)
+		return redact("cannot identify the operator", err, cfg)
 	}
-	return fn(reviewer, db)
+	return fn(op, operator)
 }
 
 func output(o Options) io.Writer {
@@ -155,13 +171,6 @@ func register(c *ioc.Container, cfg Config, o Options, logger *slog.Logger) {
 	c.Provide(func(c *ioc.Container) (*cask.DB, error) {
 		return open(c.Need[Config](), otelcask.Hook(c.Need[*telemetry.Instruments]()))
 	})
-	c.Provide(func(c *ioc.Container) (isle.Provider, error) {
-		p, err := c.Need[Config]().provider()
-		if err != nil {
-			return nil, srv.UsageError(err)
-		}
-		return p, nil
-	})
 	c.Provide(func(c *ioc.Container) (membership, error) {
 		cfg := c.Need[Config]()
 		d, a, err := consul.Join(cfg.Discovery, "atoll", map[string]string{disc.MetaProtocol: "http"}, c.Need[*slog.Logger]())
@@ -174,7 +183,7 @@ func register(c *ioc.Container, cfg Config, o Options, logger *slog.Logger) {
 		}
 		return membership{d, a, id}, nil
 	})
-	// Ward's delegation API, by name and with atoll's identity when they
+	// Ward's API of principals, by name and with atoll's identity when they
 	// are configured.
 	c.Provide(func(c *ioc.Container) (*oteltrans.HTTPClient, error) {
 		cfg, m, ins := c.Need[Config](), c.Need[membership](), c.Need[*telemetry.Instruments]()
@@ -189,11 +198,23 @@ func register(c *ioc.Container, cfg Config, o Options, logger *slog.Logger) {
 	})
 	c.Provide(func(c *ioc.Container) (*authz.Client, error) {
 		client := c.Need[*oteltrans.HTTPClient]()
-		ward, err := authz.NewClientWith(client.Origin, client.Client)
+		a, err := authz.NewClientWith(client.Origin, client.Client)
 		if err != nil {
 			return nil, srv.UsageError(fmt.Errorf("ward_origin: %w", err))
 		}
-		return ward, nil
+		return a, nil
+	})
+	c.Provide(func(c *ioc.Container) (atoll.Identity, error) {
+		cfg, m := c.Need[Config]().Auth, c.Need[membership]()
+		jwks := cfg.JWKS
+		if m.identity != nil {
+			jwks.Client = m.identity.HTTPClient("ward")
+		}
+		v, err := ward.NewVerifier(ward.VerifierConfig{Issuer: cfg.Issuer, Apps: cfg.Apps, JWKSURL: cfg.JWKSURL, JWKS: jwks, Leeway: cfg.Leeway})
+		if err != nil {
+			return nil, srv.UsageError(fmt.Errorf("auth: %w", err))
+		}
+		return atoll.WardIdentity{Verifier: v, Authz: c.Need[*authz.Client]()}, nil
 	})
 	c.Provide(newService)
 }
@@ -216,7 +237,15 @@ type Service struct {
 
 func newService(c *ioc.Container) (*Service, error) {
 	cfg, logger, ins := c.Need[Config](), c.Need[*slog.Logger](), c.Need[*telemetry.Instruments]()
-	db, p, ward := c.Need[*cask.DB](), c.Need[isle.Provider](), c.Need[*authz.Client]()
+	db, identity := c.Need[*cask.DB](), c.Need[atoll.Identity]()
+	controller, err := cfg.controller()
+	if err != nil {
+		return nil, srv.UsageError(err)
+	}
+	controller.Identity = identity
+	// Each use case and transition gets a span and a duration.
+	controller.Layers = []writ.Layer{otelwrit.Middleware(ins)}
+	controller.Observer = observer(ins)
 	m, client := c.Need[membership](), c.Need[*oteltrans.HTTPClient]()
 	life := cfg.Lifecycle
 	life.Logger = logger
@@ -238,6 +267,7 @@ func newService(c *ioc.Container) (*Service, error) {
 		addrs["internal"] = internal.Addr
 		lifecycle.Add(srv.Serve("internal", internal))
 	}
+	// Long polls and files move these deadlines on for themselves.
 	api := &http.Server{
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 60 * time.Second,
@@ -250,24 +280,23 @@ func newService(c *ioc.Container) (*Service, error) {
 	}
 	scheduler := &tick.Scheduler{Logger: logger, Observe: oteltick.Observe(ins, nil)}
 	lifecycle.Add(srv.Hook("controller", func(ctx context.Context) error {
-		s, err := atoll.New(ctx, db, atoll.Config{
-			BackendID: cfg.BackendID,
-			Template:  isle.Spec{Template: cfg.Template, Image: cfg.Image, CPU: cfg.CPU, MemoryMiB: cfg.MemoryMiB},
-			Limit:     cfg.Leases.Limit,
-			TTL:       cfg.Leases.TTL,
-			Ward:      ward,
-			Provider:  p,
-			// Each use case and transition gets a span and a duration.
-			Layers: []writ.Layer{otelwrit.Middleware(ins)},
-		})
+		s, err := atoll.New(ctx, db, controller)
 		if errors.Is(err, atoll.ErrBackend) {
 			return err
 		}
 		if err != nil {
 			return redact("configuration or migration failed", err, cfg)
 		}
-		// Each reconcile run is a trace of its own.
-		scheduler.Add(oteltick.Job(ins, s.Job(cfg.Leases.Reconcile)))
+		if err := watch(ins, s); err != nil {
+			return err
+		}
+		if err := s.Admits(ctx); err != nil {
+			logger.Warn("no leases are admitted yet", slog.Any("error", err))
+		}
+		// Each run of a job is a trace of its own.
+		for _, j := range []tick.Job{s.Job(cfg.Leases.Reconcile), s.WatchJob(cfg.Commands.Watch), s.DiskJob()} {
+			scheduler.Add(oteltick.Job(ins, j))
+		}
 		// The calling service, by its certificate or service token.
 		handler := m.identity.HTTP(s.Handler())
 		if cfg.AccessLog {

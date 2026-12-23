@@ -1,6 +1,10 @@
 package atoll
 
-import "context"
+import (
+	"context"
+
+	"github.com/luminyra/cask"
+)
 
 // markMissing is the input of MarkMissing.
 type markMissing struct{ ID string }
@@ -10,6 +14,6 @@ type markMissing struct{ ID string }
 type missing struct{ s *Service }
 
 func (h missing) Handle(ctx context.Context, in markMissing) (struct{}, error) {
-	_, err := h.s.db.Conn(ctx).ExecContext(ctx, "UPDATE leases SET desired='gone' WHERE id=$1", in.ID)
+	_, err := h.s.db.Exec(ctx, "UPDATE leases SET end_reason=CASE WHEN desired='running' THEN 'missing' ELSE end_reason END,desired='gone' WHERE id=@id", cask.Args{"id": in.ID})
 	return struct{}{}, err
 }

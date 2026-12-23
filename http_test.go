@@ -15,86 +15,120 @@ import (
 	"github.com/luminyra/ward/authz"
 )
 
-type decision func(context.Context, string, authz.Check) (authz.Decision, error)
+const (
+	someLease   = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+	someCommand = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+)
 
-func (d decision) Check(ctx context.Context, t string, q authz.Check) (authz.Decision, error) {
-	return d(ctx, t, q)
+// bodies are what each endpoint with a body takes.
+var bodies = map[string]string{
+	"POST /v1/leases":               `{"template":"t"}`,
+	"POST /v1/leases/{id}/extend":   `{"ttl_seconds":60}`,
+	"POST /v1/leases/{id}/commands": `{"command":"true"}`,
+	"PUT /v1/leases/{id}/files":     `content`,
 }
 
-func TestAdmission(t *testing.T) {
-	s := Service{}
-	s.c.Template.Template = "test"
-	s.c.Ward = decision(func(_ context.Context, token string, q authz.Check) (authz.Decision, error) {
-		if q.Target != "atoll" || q.Action != authz.CreateSandbox || q.Resource != "test" {
-			t.Fatal(q)
+// request returns a valid request for an endpoint, given as its pattern.
+func request(pattern, token, lease, command string) *http.Request {
+	method, path, _ := strings.Cut(pattern, " ")
+	path = strings.NewReplacer("{id}", lease, "{cid}", command).Replace(path)
+	switch {
+	case strings.HasSuffix(path, "/files"):
+		path += "?path=/work/a"
+	case strings.HasSuffix(path, "/files/list"):
+		path += "?dir=/work"
+	}
+	r := httptest.NewRequest(method, path, strings.NewReader(bodies[pattern]))
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	r.Header.Set("Idempotency-Key", "stolen")
+	return r
+}
+
+func answer(s *Service, r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	return w
+}
+
+// No endpoint answers without a token that is good. None of them may reach the
+// database, which this service does not have.
+func TestEveryEndpointAuthenticates(t *testing.T) {
+	s := &Service{c: Config{Identity: cast()}}
+	s.c.Limits.fill()
+	if len(s.endpoints()) != 15 {
+		t.Errorf("%d endpoints", len(s.endpoints()))
+	}
+	for pattern := range s.endpoints() {
+		for token, want := range map[string]int{"": 401, "stranger": 401, "offline": 503} {
+			if w := answer(s, request(pattern, token, someLease, someCommand)); w.Code != want {
+				t.Errorf("%s as %q: %d", pattern, token, w.Code)
+			}
 		}
-		if token == "offline" {
-			return authz.Decision{}, authz.ErrUnavailable
-		}
-		return authz.Decision{Effect: authz.Deny}, nil
-	})
-	for _, tc := range []struct {
-		token, key string
-		want       int
-	}{
-		{"", "req", 401}, {"test", "", 400}, {"test", strings.Repeat("a", 129), 400}, {"test", "req", 403}, {"offline", "req", 503},
-	} {
-		r := httptest.NewRequest(http.MethodPost, "/v1/leases", nil)
-		if tc.token != "" {
-			r.Header.Set("Authorization", "Bearer "+tc.token)
-		}
-		r.Header.Set("Idempotency-Key", tc.key)
-		w := httptest.NewRecorder()
-		s.Handler().ServeHTTP(w, r)
-		if w.Code != tc.want {
-			t.Fatalf("received %d, want %d", w.Code, tc.want)
-		}
-		if tc.token == "" && !strings.Contains(w.Body.String(), `"code":"UNAUTHENTICATED"`) {
-			t.Fatalf("answered %s", w.Body)
+	}
+	for _, pattern := range []string{"POST /v1/leases", "POST /v1/leases/{id}/extend"} {
+		if w := answer(s, request(pattern, "retired", someLease, someCommand)); w.Code != 403 {
+			t.Errorf("%s without the role: %d", pattern, w.Code)
 		}
 	}
 }
 
-func TestLeaseID(t *testing.T) {
-	s := Service{}
-	s.c.Ward = decision(func(context.Context, string, authz.Check) (authz.Decision, error) {
-		return authz.Decision{Effect: authz.Deny}, nil
-	})
-	valid := "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
-	for _, tc := range []struct {
-		method, id, suffix string
-		want               int
-	}{
-		{http.MethodGet, "not-a-uuid", "", 400},
-		{http.MethodDelete, "1", "", 400},
-		{http.MethodPost, "0190A1B2-C3D4-7E5F-8A6B-7C8D9E0F1A2B", "/exec", 400},
-		{http.MethodGet, valid, "", 403},
-		{http.MethodDelete, valid, "", 403},
+func TestMalformedRequests(t *testing.T) {
+	s := &Service{c: Config{Identity: cast()}}
+	s.c.Limits.fill()
+	for pattern := range s.endpoints() {
+		if !strings.Contains(pattern, "{id}") {
+			continue
+		}
+		for _, id := range []string{"not-a-uuid", "1", strings.ToUpper(someLease)} {
+			if w := answer(s, request(pattern, "alice", id, someCommand)); w.Code != 400 {
+				t.Errorf("%s with lease %s: %d", pattern, id, w.Code)
+			}
+		}
+		if strings.Contains(pattern, "{cid}") {
+			if w := answer(s, request(pattern, "alice", someLease, "x")); w.Code != 400 {
+				t.Errorf("%s with a malformed command: %d", pattern, w.Code)
+			}
+		}
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/v1/leases", `{"template":"t","image":"mine"}`},
+		{"POST", "/v1/leases", `{"template":"t"}{}`},
+		{"POST", "/v1/leases", ``},
+		{"POST", "/v1/leases/" + someLease + "/extend", `{"ttl_seconds":9223372036854775807}`},
+		{"GET", "/v1/leases/" + someLease + "/commands/" + someCommand + "?wait=soon", ``},
+		{"GET", "/v1/leases/" + someLease + "/commands/" + someCommand + "/output?cursor=x", ``},
+		{"PUT", "/v1/leases/" + someLease + "/files?path=x", `a`},
 	} {
-		r := httptest.NewRequest(tc.method, "/v1/leases/"+tc.id+tc.suffix, strings.NewReader(`{"Command":"true"}`))
-		r.Header.Set("Authorization", "Bearer test")
-		w := httptest.NewRecorder()
-		s.Handler().ServeHTTP(w, r)
-		if w.Code != tc.want {
-			t.Fatalf("%s %s: received %d, want %d", tc.method, tc.id, w.Code, tc.want)
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Authorization", "Bearer alice")
+		r.Header.Set("Idempotency-Key", "k")
+		if w := answer(s, r); w.Code != 400 {
+			t.Errorf("%s %s %s: %d", tc.method, tc.path, tc.body, w.Code)
 		}
 	}
 }
 
-// The answer to an error is its status and that status's text: nothing of
-// the error itself, not even a public message it carries.
+// The answer to an error is its status and atoll's own word on it, or that
+// status's text: nothing of the error itself, not even a public message it
+// carries.
 func TestProblem(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
 		status int
 		code   trans.Code
 	}{
-		{authz.ErrDenied, http.StatusForbidden, trans.PermissionDenied},
+		{ErrUnauthenticated, http.StatusUnauthorized, trans.Unauthenticated},
+		{ErrDenied, http.StatusForbidden, trans.PermissionDenied},
 		{ErrQuota, http.StatusTooManyRequests, trans.ResourceExhausted},
 		{authz.ErrRateLimited, http.StatusTooManyRequests, trans.ResourceExhausted},
 		{ErrStale, http.StatusConflict, trans.Aborted},
+		{ErrConflict, http.StatusConflict, trans.Aborted},
 		{isle.ErrInvalid, http.StatusBadRequest, trans.InvalidArgument},
 		{isle.ErrUnsupported, http.StatusBadRequest, trans.InvalidArgument},
+		{isle.ErrMissing, http.StatusNotFound, trans.NotFound},
+		{ErrClosed, http.StatusServiceUnavailable, trans.Unavailable},
 		{authz.ErrUnavailable, http.StatusServiceUnavailable, trans.Unavailable},
 		{context.DeadlineExceeded, http.StatusServiceUnavailable, trans.Unavailable},
 	} {
@@ -105,6 +139,9 @@ func TestProblem(t *testing.T) {
 		}
 		if !errors.Is(err, tc.err) {
 			t.Errorf("%v is not in the chain for the log", tc.err)
+		}
+		if got := trans.Public(problem(refuse(tc.err, "why"))); got.Message != "why" || got.Status != tc.status {
+			t.Errorf("%v refused: %+v", tc.err, got)
 		}
 	}
 }

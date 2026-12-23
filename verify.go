@@ -1,0 +1,422 @@
+package atoll
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/isle"
+	"github.com/luminyra/tick"
+)
+
+// Verification is what Verify found.
+type Verification struct {
+	ID string `json:"id"`
+	// Backend, BackendVersion and the networks denied to every sandbox are
+	// what the result holds for. When one of them changes, Verify must run
+	// again before leases are admitted.
+	Backend        string `json:"backend"`
+	BackendVersion string `json:"backend_version"`
+	// Network says that sandboxes reach only what their template allows, and
+	// Peers that they do not reach each other. Without both, no lease is
+	// admitted. Disk says that the backend enforces a disk limit; without
+	// it, one sandbox can fill the disk of all, and atoll only warns.
+	Network bool    `json:"network"`
+	Peers   bool    `json:"peers"`
+	Disk    bool    `json:"disk"`
+	Checks  []Check `json:"checks"`
+}
+
+// Check is one test of a Verification.
+type Check struct {
+	// Group is network, peers, disk, or limits, whose failures only warn.
+	Group  string `json:"group"`
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// The name that verification reaches where a policy allows it, to tell a
+// policy that works from a network that is down.
+const probeDomain = "example.com"
+
+// agentPort is where OpenSandbox's agent listens in every sandbox, without
+// authentication: whoever reaches it runs commands there as root.
+const agentPort = "44772"
+
+// Verify implements Operator. It takes about a minute, and three sandboxes
+// at once.
+func (s *Service) Verify(ctx context.Context, operator string) (Verification, error) {
+	return s.cmd().verify.Handle(ctx, verifyBackend{operator})
+}
+
+// verifyBackend is the input of Verify.
+type verifyBackend struct{ Operator string }
+
+type verify struct{ s *Service }
+
+func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, error) {
+	s := h.s
+	if len(s.c.Hosts) == 0 {
+		return Verification{}, refuse(isle.ErrInvalid, "name the addresses of the sandboxes' machine first")
+	}
+	s.version.Lock()
+	s.version.value = ""
+	s.version.Unlock()
+	version, err := s.backendVersion(ctx)
+	if err != nil {
+		return Verification{}, err
+	}
+	v := Verification{ID: uuid.NewV7().String(), Backend: s.backend, BackendVersion: version}
+	add := func(group, name string, passed bool, detail string) {
+		v.Checks = append(v.Checks, Check{group, name, passed, detail})
+	}
+	if err := s.probeNetwork(ctx, add); err != nil {
+		add("network", "the tests ran to the end", false, err.Error())
+		add("peers", "the tests ran to the end", false, err.Error())
+	}
+	s.probeDisk(ctx, add)
+	passed := func(group string) bool {
+		n := 0
+		for _, c := range v.Checks {
+			if c.Group == group {
+				if !c.Passed {
+					return false
+				}
+				n++
+			}
+		}
+		return n > 0
+	}
+	v.Network, v.Peers, v.Disk = passed("network"), passed("peers"), passed("disk")
+	if err := ctx.Err(); err != nil {
+		return v, err
+	}
+	err = s.db.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.db.Exec(ctx, `INSERT INTO verifications(id,backend,backend_version,denied_hash,network,peers,disk,checks,operator)
+ VALUES(@id,@backend,@version,@denied,@network,@peers,@disk,@checks,@operator)`, cask.Args{
+			"id": v.ID, "backend": v.Backend, "version": version, "denied": s.deniedHash, "network": v.Network, "peers": v.Peers, "disk": v.Disk,
+			"checks": cask.JSON[[]Check]{V: v.Checks}, "operator": in.Operator,
+		}); err != nil {
+			return err
+		}
+		return s.record(ctx, in.Operator, "backend.verify", "backend", s.backend, map[string]any{"version": version, "network": v.Network, "peers": v.Peers, "disk": v.Disk})
+	})
+	return v, err
+}
+
+// scratch creates a sandbox of atoll's own, waits until it runs under its
+// policy, and returns its ID and what deletes it.
+func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress) (id string, remove func(), err error) {
+	p, request := s.c.Provider, "atoll-probe-"+uuid.NewV7().String()
+	remove = func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if id == "" {
+			// A creation without an answer may have made one all the same.
+			if x, err := p.FindByRequest(ctx, request); err == nil {
+				id = x.ID
+			}
+		}
+		if id != "" {
+			if err := p.Delete(ctx, id); err != nil && !errors.Is(err, isle.ErrMissing) {
+				slog.WarnContext(ctx, "atoll could not delete a probe; the backend does at its expiry", slog.String("sandbox", id), slog.Any("error", err))
+			}
+		}
+	}
+	defer func() {
+		if err != nil {
+			remove()
+		}
+	}()
+	x, err := p.Create(ctx, isle.Spec{
+		Request: request, Template: "atoll-probe", Image: s.c.ProbeImage, CPU: 1, MemoryMiB: 256, DiskMiB: disk,
+		Egress: &e, Expires: time.Now().Add(5 * time.Minute),
+	})
+	if err != nil {
+		return "", remove, err
+	}
+	id = x.ID
+	for deadline := time.Now().Add(2 * time.Minute); ; {
+		if x.State == isle.StateRunning {
+			if err = p.CheckEgress(ctx, id, e); err == nil {
+				return id, remove, nil
+			}
+		} else {
+			err = fmt.Errorf("%w: a probe is %s", isle.ErrUnknown, x.State)
+		}
+		if x.State == isle.StateFailed || x.State == isle.StateTerminated || time.Now().After(deadline) {
+			return id, remove, err
+		}
+		select {
+		case <-ctx.Done():
+			return id, remove, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		if x, err = p.Get(ctx, id); err != nil {
+			return id, remove, err
+		}
+	}
+}
+
+// shell runs a line in a sandbox of atoll's own and returns what it printed.
+func (s *Service) shell(ctx context.Context, id, line string) (string, error) {
+	p := s.c.Provider
+	c, err := p.Start(ctx, id, isle.Command{Line: line, Timeout: time.Minute})
+	if err != nil {
+		return "", err
+	}
+	for {
+		x, err := p.Status(ctx, id, c)
+		if err != nil {
+			return "", err
+		}
+		if !x.Running {
+			b, err := p.Output(ctx, id, c, 0, 1<<20)
+			return string(b), err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// target is an address or name and a port.
+type target struct{ host, port string }
+
+// outcome is what became of a connection: open, refused, which means that
+// something answered, or blocked. Anything else is a test that failed.
+func outcome(line string) string {
+	low := strings.ToLower(line)
+	for _, o := range []struct{ word, outcome string }{
+		{" open", "open"},
+		{"refused", "refused"},
+		{"timed out", "blocked"},
+		{"unreachable", "blocked"},
+		{"not permitted", "blocked"},
+		{"bad address", "blocked"},
+	} {
+		if strings.Contains(low, o.word) {
+			return o.outcome
+		}
+	}
+	return "unclear: " + line
+}
+
+// connect tries every target from a sandbox at once.
+func (s *Service) connect(ctx context.Context, id string, targets []target) (map[target]string, string, error) {
+	var b strings.Builder
+	for _, t := range targets {
+		fmt.Fprintf(&b, "(o=$(nc -z -v -w 4 '%s' %s 2>&1); echo \"%s|%s|\"$o) &\n", t.host, t.port, t.host, t.port)
+	}
+	b.WriteString("wait\n")
+	out, err := s.shell(ctx, id, b.String())
+	if err != nil {
+		return nil, "", err
+	}
+	got := map[target]string{}
+	for line := range strings.Lines(out) {
+		if f := strings.SplitN(strings.TrimSpace(line), "|", 3); len(f) == 3 {
+			got[target{f[0], f[1]}] = outcome(f[2])
+		}
+	}
+	return got, out, nil
+}
+
+var openAddress = regexp.MustCompile(`\(\[?([0-9a-fA-F.:]+?)\]?:80\) open`)
+
+// probeNetwork starts a sandbox for each kind of policy and tries, from each,
+// what none may reach: the internal networks, the machine and each other.
+func (s *Service) probeNetwork(ctx context.Context, add func(group, name string, passed bool, detail string)) error {
+	type probe struct {
+		name, id, address, gateway string
+		policy                     isle.Egress
+	}
+	probes := []*probe{
+		{name: "a sandbox without network", policy: isle.Egress{Deny: s.denied}},
+		{name: "a public sandbox", policy: isle.Egress{Public: true, Deny: s.denied}},
+		{name: "a sandbox with a domain", policy: isle.Egress{Allow: []string{probeDomain}, Deny: s.denied}},
+	}
+	for _, p := range probes {
+		id, remove, err := s.scratch(ctx, 0, p.policy)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		defer remove()
+		out, err := s.shell(ctx, id, `ip -4 -o addr show scope global | awk '{sub("/.*","",$4); print $4; exit}'; ip -4 route | awk '/^default/{print $3; exit}'; cat /sys/fs/cgroup/pids.max; cat /sys/fs/cgroup/memory.max`)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		f := strings.Fields(out)
+		if len(f) < 2 {
+			return fmt.Errorf("%s does not know its address: %q", p.name, out)
+		}
+		for _, a := range f[:2] {
+			if _, err := netip.ParseAddr(a); err != nil {
+				return fmt.Errorf("%s: %w", p.name, err)
+			}
+		}
+		p.id, p.address, p.gateway = id, f[0], f[1]
+		if p == probes[0] {
+			for i, name := range []string{"processes are limited", "memory is limited"} {
+				limit := "unknown"
+				if len(f) > 2+i {
+					limit = f[2+i]
+				}
+				_, err := strconv.ParseInt(limit, 10, 64)
+				add("limits", name, err == nil, limit)
+			}
+		}
+	}
+	closed, public, named := probes[0], probes[1], probes[2]
+
+	// What works, so that what does not is the policy's doing.
+	web := target{probeDomain, "80"}
+	got, out, err := s.connect(ctx, public.id, []target{web})
+	if err != nil {
+		return err
+	}
+	add("network", public.name+" reaches "+probeDomain, got[web] == "open", got[web])
+	got, _, err = s.connect(ctx, named.id, []target{web})
+	if err != nil {
+		return err
+	}
+	add("network", named.name+" reaches it", got[web] == "open", got[web])
+
+	never := []target{{"169.254.169.254", "80"}, {"100.100.100.200", "80"}}
+	for _, port := range []string{"22", "80", "443", "2375", "8080", agentPort} {
+		never = append(never, target{closed.gateway, port})
+		for _, h := range s.c.Hosts {
+			never = append(never, target{sample(h).String(), port})
+		}
+	}
+	for i, p := range probes {
+		targets := never
+		if p == closed {
+			targets = append(targets[:len(targets):len(targets)], web)
+			if m := openAddress.FindStringSubmatch(out); m != nil {
+				targets = append(targets, target{m[1], "80"})
+			} else {
+				add("network", closed.name+" does not reach a public address", false, "no address of "+probeDomain+" to try")
+			}
+		}
+		own := target{p.address, agentPort}
+		peers := []target{own}
+		for j, q := range probes {
+			if i != j {
+				peers = append(peers, target{q.address, agentPort}, target{q.address, "22"})
+			}
+		}
+		got, _, err := s.connect(ctx, p.id, append(targets[:len(targets):len(targets)], peers...))
+		if err != nil {
+			return err
+		}
+		for _, t := range targets {
+			add("network", p.name+" does not reach "+t.host+" port "+t.port, got[t] == "blocked", got[t])
+		}
+		add("peers", p.name+" listens for its agent", got[own] == "open", got[own])
+		for _, t := range peers[1:] {
+			add("peers", p.name+" does not reach the sandbox at "+t.host+" port "+t.port, got[t] == "blocked", got[t])
+		}
+	}
+	return nil
+}
+
+// sample returns an address of p that a machine may have.
+func sample(p netip.Prefix) netip.Addr {
+	a := p.Masked().Addr()
+	if p.Bits() < a.BitLen()-1 {
+		return a.Next()
+	}
+	return a
+}
+
+// probeDisk writes more than a sandbox's disk limit.
+func (s *Service) probeDisk(ctx context.Context, add func(group, name string, passed bool, detail string)) {
+	const name = "a disk limit of 64 MiB holds"
+	id, remove, err := s.scratch(ctx, 64, isle.Egress{Deny: s.denied})
+	if err != nil {
+		add("disk", name, false, "no sandbox with a disk limit: "+err.Error())
+		return
+	}
+	defer remove()
+	out, err := s.shell(ctx, id, "dd if=/dev/zero of=/atoll-probe bs=1M count=96 >/dev/null 2>&1; wc -c </atoll-probe")
+	size, bad := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil || bad != nil {
+		add("disk", name, false, fmt.Sprintf("no result: %q %v", out, err))
+		return
+	}
+	add("disk", name, size <= 64<<20, fmt.Sprintf("wrote %d MiB", size>>20))
+}
+
+// DiskJob reads the free disk space every Config.Disk.Interval.
+func (s *Service) DiskJob() tick.Job {
+	return tick.Job{Name: "atoll.disk", Schedule: tick.Every(max(s.c.Disk.Interval/5, time.Second)), Run: s.ReadDisk}
+}
+
+// ReadDisk reads the free space of the disk under the sandboxes, in one of
+// atoll's own, unless a reading, perhaps of another instance, is recent.
+func (s *Service) ReadDisk(ctx context.Context) error {
+	recent, err := s.db.Get[bool](ctx, "SELECT EXISTS(SELECT 1 FROM disk_readings WHERE backend=@backend AND read_at>now()-@age*interval '1 second')",
+		cask.Args{"backend": s.backend, "age": s.c.Disk.Interval.Seconds()})
+	if err != nil || recent {
+		return err
+	}
+	_, err = s.cmd().readDisk.Handle(ctx, readDisk{})
+	return err
+}
+
+// readDisk is the input of ReadDisk.
+type readDisk struct{}
+
+type diskReader struct{ s *Service }
+
+func (h diskReader) Handle(ctx context.Context, _ readDisk) (struct{}, error) {
+	s := h.s
+	ctx, cancel := context.WithTimeout(ctx, leaseTimeout)
+	defer cancel()
+	// Without a disk limit, a sandbox sees the disk itself.
+	id, remove, err := s.scratch(ctx, 0, isle.Egress{Deny: s.denied})
+	if err != nil {
+		return struct{}{}, err
+	}
+	defer remove()
+	out, err := s.shell(ctx, id, "df -Pk / | awk 'NR==2{print $2, $4}'")
+	if err != nil {
+		return struct{}{}, err
+	}
+	var total, free int64
+	if _, err := fmt.Sscan(out, &total, &free); err != nil {
+		return struct{}{}, fmt.Errorf("atoll: df answered %q: %w", out, err)
+	}
+	if free>>10 < s.c.Disk.MinFreeMiB {
+		slog.WarnContext(ctx, "atoll admits no leases: the disk under the sandboxes is nearly full",
+			slog.Int64("free_mib", free>>10), slog.Int64("min_free_mib", s.c.Disk.MinFreeMiB))
+	}
+	_, err = s.db.Exec(ctx, `INSERT INTO disk_readings(backend,free_mib,total_mib) VALUES(@backend,@free,@total)
+ ON CONFLICT(backend) DO UPDATE SET free_mib=excluded.free_mib,total_mib=excluded.total_mib,read_at=now()`,
+		cask.Args{"backend": s.backend, "free": free >> 10, "total": total >> 10})
+	return struct{}{}, err
+}
+
+// Counts is how many leases of the backend are in each state, for metrics.
+type Counts struct{ Queued, Uncertain, Starting, Running, Stopping int64 }
+
+// Counts returns how many active leases there are.
+func (s *Service) Counts(ctx context.Context) (Counts, error) {
+	return s.db.Get[Counts](ctx, `SELECT count(*) FILTER (WHERE desired='running' AND actual='queued') AS queued,
+ count(*) FILTER (WHERE actual='uncertain') AS uncertain,
+ count(*) FILTER (WHERE desired='running' AND actual='starting') AS starting,
+ count(*) FILTER (WHERE desired='running' AND actual='running') AS running,
+ count(*) FILTER (WHERE desired='gone' AND actual<>'uncertain') AS stopping FROM leases WHERE backend=@backend AND actual<>'gone'`, cask.Args{"backend": s.backend})
+}

@@ -33,7 +33,7 @@ func (h attach) Handle(ctx context.Context, in attachSession) (crew.Opened, erro
 	}
 	db := s.db.Conn(ctx)
 	var live bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM leases WHERE id=$1 AND desired='running' AND actual='running' AND expires>now() AND backend=$2 AND revision=$3)", in.ID, s.backend, s.revision).Scan(&live); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM leases WHERE id=$1 AND desired='running' AND actual='running' AND expires>now() AND backend=$2)", in.ID, s.backend).Scan(&live); err != nil {
 		return crew.Opened{}, err
 	}
 	if !live {

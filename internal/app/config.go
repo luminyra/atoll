@@ -7,17 +7,19 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"net/netip"
 	"os"
 	"time"
 
+	"github.com/luminyra/atoll"
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/toml"
 	"github.com/luminyra/conf"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/disc/consul"
-	"github.com/luminyra/isle"
 	"github.com/luminyra/isle/opensandbox"
 	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
@@ -34,7 +36,7 @@ type Config struct {
 	Addr string `toml:"addr" env:"ADDR" default:"127.0.0.1:9148" usage:"address of the lease API"`
 	// WardOrigin is Ward's origin: HTTPS, or HTTP on loopback; or
 	// disc:///ward-http, Ward's HTTP instances as discovery reports them.
-	// Serving requires it; the review commands do not.
+	// Serving requires it; the operators' commands do not.
 	WardOrigin string `toml:"ward_origin" env:"WARD_ORIGIN" usage:"Ward origin, HTTPS or loopback HTTP, or disc:///ward-http; required to serve"`
 	// BackendID distinguishes clusters or accounts that share the same
 	// provider endpoint.
@@ -45,15 +47,25 @@ type Config struct {
 	ProviderKey string `toml:"provider_key" env:"PROVIDER_KEY" secret:"true" usage:"provider API key"`
 	// Origin is the OpenSandbox server's origin.
 	Origin string `toml:"origin" env:"ORIGIN" usage:"OpenSandbox origin"`
-	// Template and Image name the template that every lease runs. Serving
-	// requires them; the review commands do not.
-	Template  string          `toml:"template" env:"TEMPLATE" usage:"template name; required to serve"`
-	Image     string          `toml:"image" env:"IMAGE" usage:"template image; required to serve"`
-	CPU       int             `toml:"cpu" env:"CPU" default:"1" usage:"CPUs per sandbox"`
-	MemoryMiB int             `toml:"memory_mib" env:"MEMORY_MIB" default:"256" usage:"memory per sandbox in MiB"`
-	Leases    Leases          `toml:"leases" env:"LEASES"`
-	Database  cask.PoolConfig `toml:"database" env:"DATABASE"`
-	Internal  Internal        `toml:"internal" env:"INTERNAL"`
+	// Isolation is how the OpenSandbox server isolates its sandboxes, which
+	// it does not report: container or kata. gVisor is not possible, since
+	// OpenSandbox cannot restrict the network of its sandboxes.
+	Isolation string `toml:"isolation" env:"ISOLATION" default:"container" usage:"how the server isolates sandboxes: container or kata"`
+	// Users says whose code the sandboxes run. Only internal is supported:
+	// people, and agents, that the operator trusts. It has no default, so
+	// that whoever deploys atoll reads this.
+	Users string `toml:"users" env:"USERS" usage:"whose code runs: internal, the only supported value; required to serve"`
+	// ProbeImage runs atoll's own sandboxes. Name it by its digest.
+	ProbeImage string          `toml:"probe_image" env:"PROBE_IMAGE" default:"alpine:3.23" usage:"image of atoll's own test sandboxes, an Alpine"`
+	Auth       Auth            `toml:"auth" env:"AUTH"`
+	Network    Network         `toml:"network" env:"NETWORK"`
+	Leases     Leases          `toml:"leases" env:"LEASES"`
+	Capacity   Capacity        `toml:"capacity" env:"CAPACITY"`
+	Commands   Commands        `toml:"commands" env:"COMMANDS"`
+	Files      Files           `toml:"files" env:"FILES"`
+	Disk       Disk            `toml:"disk" env:"DISK"`
+	Database   cask.PoolConfig `toml:"database" env:"DATABASE"`
+	Internal   Internal        `toml:"internal" env:"INTERNAL"`
 	// AccessLog logs each request to the lease API.
 	AccessLog bool             `toml:"access_log" env:"ACCESS_LOG" usage:"log each API request"`
 	Log       sl.Config        `toml:"log" env:"LOG"`
@@ -67,12 +79,60 @@ type Config struct {
 	Identity workload.Config `toml:"identity" env:"IDENTITY"`
 }
 
-// Leases bounds the leases of each tenant and says how often the
-// reconciler runs.
+// Auth says whose access tokens atoll takes. It checks them with Ward's
+// public keys, without asking Ward each time.
+type Auth struct {
+	Issuer  string          `toml:"issuer" env:"ISSUER" usage:"Ward's public URL, the iss of access tokens; required to serve"`
+	Apps    []string        `toml:"apps" env:"APPS" usage:"IDs of the Ward apps whose users and machines may call; required to serve"`
+	JWKSURL string          `toml:"jwks_url" env:"JWKS_URL" usage:"where Ward's keys are fetched; default <issuer>/.well-known/jwks.json"`
+	JWKS    seal.JWKSConfig `toml:"jwks" env:"JWKS"`
+	Leeway  time.Duration   `toml:"leeway" env:"LEEWAY" default:"30s" usage:"allowed clock skew"`
+}
+
+// Network adds to what no sandbox reaches.
+type Network struct {
+	// Hosts are the addresses of the machine that runs the sandboxes, its
+	// public ones above all: atoll cannot find them out. Internal networks
+	// are always denied.
+	Hosts []string `toml:"hosts" env:"HOSTS" usage:"addresses or prefixes of the sandboxes' machine, denied to every sandbox; required to serve and to verify"`
+}
+
+// Leases bounds the active leases of each tenant, an organization or a
+// person without one, unless atoll quota set says otherwise.
 type Leases struct {
-	Limit     int           `toml:"limit" env:"LIMIT" default:"1" usage:"active leases per tenant"`
-	TTL       time.Duration `toml:"ttl" env:"TTL" default:"15m" usage:"lifetime of a lease, 1s to 24h"`
+	Limit     int `toml:"limit" env:"LIMIT" default:"5" usage:"active leases per tenant"`
+	CPU       int `toml:"cpu" env:"CPU" default:"8" usage:"CPUs of a tenant's active leases"`
+	MemoryMiB int `toml:"memory_mib" env:"MEMORY_MIB" default:"16384" usage:"memory of a tenant's active leases in MiB"`
+	// Reconcile is how often leases are reconciled with the provider, and
+	// Parallel how many at once.
 	Reconcile time.Duration `toml:"reconcile" env:"RECONCILE" default:"2s" usage:"how often leases are reconciled with the provider"`
+	Parallel  int           `toml:"parallel" env:"PARALLEL" default:"8" usage:"leases reconciled at once"`
+}
+
+// Capacity bounds the active leases of all tenants together. Set it to what
+// the machine has.
+type Capacity struct {
+	Leases    int `toml:"leases" env:"LEASES" default:"20" usage:"active leases in all"`
+	CPU       int `toml:"cpu" env:"CPU" default:"16" usage:"CPUs of all active leases"`
+	MemoryMiB int `toml:"memory_mib" env:"MEMORY_MIB" default:"32768" usage:"memory of all active leases in MiB"`
+}
+
+// Commands bounds the commands of a sandbox.
+type Commands struct {
+	Limit     int           `toml:"limit" env:"LIMIT" default:"4" usage:"commands that run at once in a sandbox"`
+	OutputMiB int           `toml:"output_mib" env:"OUTPUT_MIB" default:"64" usage:"output of a command in MiB; one found over it is canceled"`
+	Watch     time.Duration `toml:"watch" env:"WATCH" default:"5s" usage:"how often running commands are looked at"`
+}
+
+// Files bounds the files moved in and out.
+type Files struct {
+	MaxMiB int `toml:"max_mib" env:"MAX_MIB" default:"512" usage:"largest file up or down in MiB"`
+}
+
+// Disk stops new leases while the sandboxes' disk is nearly full.
+type Disk struct {
+	Interval   time.Duration `toml:"interval" env:"INTERVAL" default:"5m" usage:"how often a test sandbox reads the free disk space"`
+	MinFreeMiB int           `toml:"min_free_mib" env:"MIN_FREE_MIB" default:"10240" usage:"free disk space in MiB under which no lease is admitted"`
 }
 
 // Internal serves /livez, /readyz and /metrics, which clients must not
@@ -82,8 +142,8 @@ type Internal struct {
 	Disabled bool   `toml:"disabled" env:"DISABLED" usage:"serve no internal listener"`
 }
 
-// Validate checks the provider settings, the template, the lease bounds
-// and Ward's origin, without reporting secret values.
+// Validate checks the provider settings, the bounds, the denied hosts and
+// Ward's origin, without reporting secret values.
 func (c Config) Validate() error {
 	return veto.All(
 		veto.Field("provider", c.Provider, veto.OneOf("opensandbox")),
@@ -100,17 +160,71 @@ func (c Config) Validate() error {
 			}
 			return nil
 		}),
-		veto.Field("cpu", c.CPU, veto.Min(1)),
-		veto.Field("memory_mib", c.MemoryMiB, veto.Min(1)),
+		veto.Field("isolation", c.Isolation, veto.OneOf("container", "kata")),
+		veto.When(c.Users != "", veto.Field("users", c.Users, func(s string) error {
+			if s != "internal" {
+				return veto.Fail("USERS", "must be internal: atoll does not support running code of external users")
+			}
+			return nil
+		})),
+		veto.Field("network.hosts", c.Network.Hosts, func([]string) error {
+			_, err := c.hosts()
+			return err
+		}),
 		veto.Field("leases.limit", c.Leases.Limit, veto.Min(1)),
-		veto.Field("leases.ttl", c.Leases.TTL, veto.Between(time.Second, 24*time.Hour)),
+		veto.Field("leases.cpu", c.Leases.CPU, veto.Min(1)),
+		veto.Field("leases.memory_mib", c.Leases.MemoryMiB, veto.Min(128)),
 		veto.Field("leases.reconcile", c.Leases.Reconcile, veto.Min(100*time.Millisecond)),
+		veto.Field("leases.parallel", c.Leases.Parallel, veto.Between(1, 256)),
+		veto.Field("capacity.leases", c.Capacity.Leases, veto.Min(1)),
+		veto.Field("capacity.cpu", c.Capacity.CPU, veto.Min(1)),
+		veto.Field("capacity.memory_mib", c.Capacity.MemoryMiB, veto.Min(128)),
+		veto.Field("commands.limit", c.Commands.Limit, veto.Min(1)),
+		veto.Field("commands.output_mib", c.Commands.OutputMiB, veto.Min(1)),
+		veto.Field("commands.watch", c.Commands.Watch, veto.Min(100*time.Millisecond)),
+		veto.Field("files.max_mib", c.Files.MaxMiB, veto.Min(1)),
+		veto.Field("disk.interval", c.Disk.Interval, veto.Min(5*time.Second)),
+		veto.Field("disk.min_free_mib", c.Disk.MinFreeMiB, veto.Min(1)),
 	)
 }
 
 // provider returns the configured sandbox provider.
-func (c Config) provider() (isle.Provider, error) {
-	return opensandbox.New(c.Origin, c.ProviderKey, "atoll")
+func (c Config) provider() (atoll.Provider, error) {
+	return opensandbox.New(c.Origin, c.ProviderKey, "atoll", opensandbox.WithIsolation(c.Isolation))
+}
+
+// hosts returns network.hosts, an address being a prefix of one.
+func (c Config) hosts() ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, len(c.Network.Hosts))
+	for i, h := range c.Network.Hosts {
+		p, err := netip.ParsePrefix(h)
+		if a, e := netip.ParseAddr(h); e == nil {
+			p, err = a.Prefix(a.BitLen())
+		}
+		if err != nil || p.Addr().Zone() != "" {
+			return nil, veto.Fail("HOSTS", "takes addresses and prefixes, not "+h)
+		}
+		out[i] = p.Masked()
+	}
+	return out, nil
+}
+
+// controller returns what of atoll.Config the configuration says.
+func (c Config) controller() (atoll.Config, error) {
+	p, err := c.provider()
+	if err != nil {
+		return atoll.Config{}, err
+	}
+	hosts, err := c.hosts()
+	return atoll.Config{
+		BackendID: c.BackendID, Provider: p, Hosts: hosts, ProbeImage: c.ProbeImage, Parallel: c.Leases.Parallel,
+		Limits: atoll.Limits{
+			Leases: c.Leases.Limit, CPU: c.Leases.CPU, MemoryMiB: c.Leases.MemoryMiB,
+			TotalLeases: c.Capacity.Leases, TotalCPU: c.Capacity.CPU, TotalMemoryMiB: c.Capacity.MemoryMiB,
+			Commands: c.Commands.Limit, FileBytes: int64(c.Files.MaxMiB) << 20, OutputBytes: int64(c.Commands.OutputMiB) << 20,
+		},
+		Disk: atoll.Disk{Interval: c.Disk.Interval, MinFreeMiB: int64(c.Disk.MinFreeMiB)},
+	}, err
 }
 
 // Program returns how atoll loads its configuration.

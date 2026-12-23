@@ -3,37 +3,55 @@ package atoll
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/conc"
 	"github.com/luminyra/crew"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/tick"
 )
 
+// Job reconciles the leases every interval.
 func (s *Service) Job(interval time.Duration) tick.Job {
 	return tick.Job{Name: "atoll.reconcile", Schedule: tick.Every(interval), Run: s.Sweep}
 }
 
-// Sweep reconciles every lease of the backend that is not gone and not
-// waiting for its next lookup, each in a Reconcile of its own, one after
-// the other. It stops when ctx ends, with ctx's error and the failures so
-// far, leaving the rest to the next sweep.
+// leaseTimeout bounds the work on one lease in a sweep.
+const leaseTimeout = 2 * time.Minute
+
+// Sweep reconciles every lease of the backend that is not gone and is due,
+// each in a Reconcile of its own, up to Config.Parallel at a time, so that
+// one slow answer does not hold up the rest. It stops when ctx ends, with
+// ctx's error and the failures so far, leaving the rest to the next sweep.
 func (s *Service) Sweep(ctx context.Context) error {
-	ids, err := s.db.List[string](ctx, "SELECT id FROM leases WHERE actual<>'gone' AND backend=@backend AND (retry_at IS NULL OR retry_at<=now()) ORDER BY expires", cask.Args{"backend": s.backend})
+	ids, err := s.db.List[string](ctx, `SELECT id FROM leases WHERE actual<>'gone' AND backend=@backend
+ AND (retry_at IS NULL OR retry_at<=now() OR actual<>'uncertain' AND (desired='gone' OR expires<=now())) ORDER BY expires`, cask.Args{"backend": s.backend})
 	if err != nil {
 		return err
 	}
+	return s.each(ctx, ids, func(ctx context.Context, id string) error {
+		_, err := s.cmd().reconcile.Handle(ctx, reconcileLease{ID: id})
+		return err
+	})
+}
+
+// each calls fn for every item, some at a time, and joins the failures.
+func (s *Service) each[T any](ctx context.Context, items []T, fn func(context.Context, T) error) error {
+	var mu sync.Mutex
 	var failures []error
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
-		}
-		if _, err := s.cmd().reconcile.Handle(ctx, reconcileLease{ID: id}); err != nil {
+	err := conc.Parallel{Limit: s.c.Parallel}.ForEach(ctx, items, func(ctx context.Context, item T) error {
+		ctx, cancel := context.WithTimeout(ctx, leaseTimeout)
+		defer cancel()
+		if err := fn(ctx, item); err != nil {
+			mu.Lock()
 			failures = append(failures, err)
+			mu.Unlock()
 		}
-	}
-	return errors.Join(failures...)
+		return nil
+	})
+	return errors.Join(append(failures, err)...)
 }
 
 // reconcileLease is the input of Reconcile.
@@ -62,13 +80,16 @@ func (h reconcile) step(ctx context.Context, id string) error {
 	var x isle.Instance
 	switch l.Actual {
 	case "queued":
-		if l.Revision != s.revision && l.Desired != "gone" {
-			// Only the current controller may retire superseded queued work.
-			_, err := c.retire.Handle(ctx, retireLease{ID: id, Superseded: true})
-			return err
-		}
 		if l.Desired == "gone" {
 			_, err := c.retire.Handle(ctx, retireLease{ID: id})
+			return err
+		}
+		// The backend may have changed since the lease was admitted.
+		if err := s.open(ctx); err != nil {
+			return err
+		}
+		v, err := s.versionOf(ctx, l)
+		if err != nil {
 			return err
 		}
 		// Persist uncertainty before dispatch. Recovery only searches, never creates again.
@@ -76,10 +97,11 @@ func (h reconcile) step(ctx context.Context, id string) error {
 		if err != nil || !claimed {
 			return err
 		}
-		spec := s.c.Template
-		spec.Request = l.ID
-		spec.Expires = l.Expires
-		created, err := p.Create(ctx, spec)
+		policy := s.egress(v)
+		x, err = p.Create(ctx, isle.Spec{
+			Request: l.ID, Template: l.Template, Image: v.Image, CPU: l.CPU, MemoryMiB: l.MemoryMiB, DiskMiB: l.DiskMiB,
+			Env: l.Env.V, Egress: &policy, Expires: l.Expires,
+		})
 		if err != nil {
 			if errors.Is(err, isle.ErrInvalid) || errors.Is(err, isle.ErrDenied) || errors.Is(err, isle.ErrUnsupported) {
 				_, e := c.abandon.Handle(ctx, abandonLease{ID: id})
@@ -87,7 +109,6 @@ func (h reconcile) step(ctx context.Context, id string) error {
 			}
 			return err
 		}
-		x = created
 	case "uncertain":
 		x, err = p.FindByRequest(ctx, l.ID)
 		if err == nil && (x.ID == "" || x.Request != l.ID) {
@@ -101,7 +122,7 @@ func (h reconcile) step(ctx context.Context, id string) error {
 		if l.Desired == "gone" {
 			return h.destroy(ctx, l)
 		}
-		x, err = p.Get(ctx, l.External)
+		x, err = p.Get(ctx, l.ExternalID)
 		if errors.Is(err, isle.ErrMissing) {
 			if _, err := c.markMissing.Handle(ctx, markMissing{ID: id}); err != nil {
 				return err
@@ -112,16 +133,41 @@ func (h reconcile) step(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if x.ID == "" || x.Request != id || l.External != "" && x.ID != l.External {
+	if x.ID == "" || x.Request != id || l.ExternalID != "" && x.ID != l.ExternalID {
 		return isle.ErrUnknown
 	}
-	_, err = c.observe.Handle(ctx, observeLease{ID: id, Instance: x})
-	return err
+	return h.admit(ctx, l, x)
+}
+
+// admit records what the provider said of a sandbox, and puts one that runs
+// into use once its network policy is confirmed.
+func (h reconcile) admit(ctx context.Context, l lease, x isle.Instance) error {
+	s, c := h.s, h.s.cmd()
+	var unenforced error
+	if x.State == isle.StateRunning {
+		v, err := s.versionOf(ctx, l)
+		if err != nil {
+			return err
+		}
+		unenforced = s.c.Provider.CheckEgress(ctx, x.ID, s.egress(v))
+	}
+	ready := x.State == isle.StateRunning && unenforced == nil
+	if _, err := c.observe.Handle(ctx, observeLease{ID: l.ID, Instance: x, Enforced: ready}); err != nil {
+		return err
+	}
+	if unenforced != nil {
+		_, err := c.distrust.Handle(ctx, distrustLease{Lease: l, Cause: unenforced})
+		return err
+	}
+	if ready && l.StartedAt == nil && s.c.Started != nil {
+		s.c.Started(time.Since(l.CreatedAt))
+	}
+	return nil
 }
 
 // destroy closes the lease's Crew session and deletes its sandbox, then
 // releases the lease once the provider confirms the sandbox is gone.
-func (h reconcile) destroy(ctx context.Context, l Lease) error {
+func (h reconcile) destroy(ctx context.Context, l lease) error {
 	s := h.s
 	if l.Generation > 0 {
 		if s.c.Crew == nil {
@@ -132,19 +178,19 @@ func (h reconcile) destroy(ctx context.Context, l Lease) error {
 		}
 	}
 	p := s.c.Provider
-	current, getErr := p.Get(ctx, l.External)
+	current, getErr := p.Get(ctx, l.ExternalID)
 	if getErr != nil && !errors.Is(getErr, isle.ErrMissing) {
 		return getErr
 	}
 	if getErr == nil {
-		if current.ID != l.External || current.Request != l.ID {
+		if current.ID != l.ExternalID || current.Request != l.ID {
 			return isle.ErrUnknown
 		}
-		if err := p.Delete(ctx, l.External); err != nil && !errors.Is(err, isle.ErrMissing) {
+		if err := p.Delete(ctx, l.ExternalID); err != nil && !errors.Is(err, isle.ErrMissing) {
 			return err
 		}
 	}
-	if _, err := p.Get(ctx, l.External); !errors.Is(err, isle.ErrMissing) {
+	if _, err := p.Get(ctx, l.ExternalID); !errors.Is(err, isle.ErrMissing) {
 		return isle.ErrUnknown
 	}
 	_, err := s.cmd().release.Handle(ctx, releaseLease{ID: l.ID})

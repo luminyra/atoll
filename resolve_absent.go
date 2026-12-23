@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/luminyra/cask"
 	"github.com/luminyra/isle"
 )
 
@@ -33,15 +34,15 @@ func (in resolveAbsent) Validate() error {
 
 // eligible matches an expired uncertain lease without a sandbox whose last
 // lookup found nothing, with the reviewed number of checks.
-const eligible = `id=$1 AND backend=$2 AND checks=$3 AND actual='uncertain' AND failure='not_visible' AND expires<=now() AND external_id=''`
+const eligible = `id=@id AND backend=@backend AND checks=@checks AND actual='uncertain' AND failure='not_visible' AND expires<=now() AND external_id=''`
 
 // resolve checks that the lease is eligible and that a fresh lookup still
 // finds no sandbox, outside any transaction, then confirms the absence.
 type resolve struct{ s *Service }
 
 func (h resolve) Handle(ctx context.Context, in resolveAbsent) (struct{}, error) {
-	var ok bool
-	if err := h.s.db.Conn(ctx).QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM leases WHERE "+eligible+")", in.ID, h.s.backend, in.Checks).Scan(&ok); err != nil {
+	ok, err := h.s.db.Get[bool](ctx, "SELECT EXISTS(SELECT 1 FROM leases WHERE "+eligible+")", cask.Args{"id": in.ID, "backend": h.s.backend, "checks": in.Checks})
+	if err != nil {
 		return struct{}{}, err
 	}
 	if !ok {
