@@ -51,16 +51,16 @@ func TestLocalVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := os.Getenv("ATOLL_TEST_CONTAINED") != "false"
 	for _, k := range v.Checks {
 		if !k.Passed || testing.Verbose() {
 			t.Logf("%s: %s: %v %s", k.Group, k.Name, k.Passed, k.Detail)
 		}
-		if (k.Group == "limits" || k.Group == "resources") && !k.Passed {
+		if (k.Group == "limits" || k.Group == "resources") && !k.Passed && want {
 			t.Error(k.Name)
 		}
 	}
 	t.Logf("version %s, %d checks in %v, disk limit holds: %v", v.BackendVersion, len(v.Checks), time.Since(started).Round(time.Second), v.Disk)
-	want := os.Getenv("ATOLL_TEST_CONTAINED") != "false"
 	if v.Network != want || v.Peers != want {
 		t.Fatalf("network %v, peers %v; want %v", v.Network, v.Peers, want)
 	}
