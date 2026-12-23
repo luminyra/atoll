@@ -11,7 +11,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/luminyra/atoll/sdk v0.1.0
 	github.com/luminyra/atoll/tools v0.1.0
-	github.com/luminyra/keel v0.5.0
+	github.com/luminyra/keel v0.5.1-0.20261223171732-43f05c85c0a8
 	github.com/luminyra/loom v0.7.1
 	github.com/luminyra/ward/sdk v0.9.0
 )
