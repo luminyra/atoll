@@ -11,8 +11,11 @@ import (
 	"math/rand/v2"
 	"net"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -360,6 +363,17 @@ func TestNetwork(t *testing.T) {
 	_, port, _ := net.SplitHostPort(l.Addr().String())
 
 	neighbor := create(t, "bob", "shell")
+	// Nobody outside this machine may reach the sandbox's agent. Whether
+	// that holds takes another machine to try; this looks at where Docker
+	// publishes the port.
+	var external string
+	if err := w.atollDB.QueryRow("SELECT external_id FROM leases WHERE id=$1", neighbor.ID()).Scan(&external); err != nil {
+		t.Fatal(err)
+	}
+	ports, err := exec.Command("docker", "ps", "--filter", "name="+external, "--format", "{{.Ports}}").Output()
+	if err != nil || !strings.Contains(string(ports), "127.0.0.1:") || strings.Contains(string(ports), "0.0.0.0:") || strings.Contains(string(ports), "[::]:") {
+		t.Errorf("published ports: %q, %v", ports, err)
+	}
 	address, _ := sh(t, neighbor, `ip -4 -o addr show scope global | awk '{sub("/.*","",$4); print $4; exit}'`)
 	address = strings.TrimSpace(address)
 	for template, open := range map[string][2]bool{ // example.com and another site
@@ -462,7 +476,30 @@ func TestLimits(t *testing.T) {
 	if _, err := w.people["bob"].client.Create(t.Context(), atoll.Order{Template: "shell"}); !errors.Is(err, atoll.ErrLimit) {
 		t.Errorf("a fourth sandbox: %v", err)
 	}
-	create(t, "carol", "shell")
+	// Carol's organization gets one, and eight requests for it at once.
+	if _, err := w.command("quota", "set", w.apps[0]+"/org/"+w.orgs[1], "1", "8", "4096"); err != nil {
+		t.Fatal(err)
+	}
+	var got, refused atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			s, err := w.people["carol"].client.Create(t.Context(), atoll.Order{Template: "shell"})
+			switch {
+			case err == nil:
+				got.Add(1)
+				stop(t, s)
+			case errors.Is(err, atoll.ErrLimit):
+				refused.Add(1)
+			default:
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got.Load() != 1 || refused.Load() != 7 {
+		t.Errorf("of eight requests for one place, %d got it and %d were refused", got.Load(), refused.Load())
+	}
 	fine("everything")
 }
 

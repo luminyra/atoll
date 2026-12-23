@@ -51,6 +51,7 @@ type world struct {
 	atoll *exec.Cmd
 
 	apps   [2]string
+	orgs   [2]string
 	people map[string]*person
 }
 
@@ -310,8 +311,8 @@ func (w *world) populate() error {
 			return err
 		}
 	}
-	orgs := [2]string{uuid.NewV7().String(), uuid.NewV7().String()}
-	for _, o := range orgs {
+	w.orgs = [2]string{uuid.NewV7().String(), uuid.NewV7().String()}
+	for _, o := range w.orgs {
 		if err := exec("INSERT INTO organizations(id,pool_id,name,created_at) VALUES($1,$2,'org',$3)", o, pool, now); err != nil {
 			return err
 		}
@@ -321,12 +322,12 @@ func (w *world) populate() error {
 		org       any
 		roles     string
 	}{
-		{"alice", w.apps[0], orgs[0], "sandbox_builder"},
-		{"bob", w.apps[0], orgs[0], "sandbox_builder"},
-		{"carol", w.apps[0], orgs[1], "sandbox_builder"},
+		{"alice", w.apps[0], w.orgs[0], "sandbox_builder"},
+		{"bob", w.apps[0], w.orgs[0], "sandbox_builder"},
+		{"carol", w.apps[0], w.orgs[1], "sandbox_builder"},
 		{"dave", w.apps[0], nil, "sandbox_builder"},
-		{"erin", w.apps[1], orgs[0], "sandbox_builder"},
-		{"frank", w.apps[0], orgs[0], ""},
+		{"erin", w.apps[1], w.orgs[0], "sandbox_builder"},
+		{"frank", w.apps[0], w.orgs[0], ""},
 	} {
 		id := uuid.NewV7().String()
 		key, _, err := ward.GenerateMachineKey()
