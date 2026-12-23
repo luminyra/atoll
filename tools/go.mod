@@ -3,7 +3,7 @@ module github.com/luminyra/atoll/tools
 go 1.27.0
 
 require (
-	github.com/luminyra/atoll/sdk v0.1.0
+	github.com/luminyra/atoll/sdk v0.0.0-20261223171136-74e9d411dfa3
 	github.com/luminyra/keel v0.5.0
 	github.com/luminyra/loom v0.7.1
 )

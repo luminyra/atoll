@@ -1185,7 +1185,7 @@ func TestStopLeases(t *testing.T) {
 	if n, err := s.StopLeases(ctx, "op", LeaseFilter{Actor: "alice", Tenant: "app/org/org"}); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	if n, err := s.StopLeases(ctx, "op", LeaseFilter{Actor: "alice"}); err != nil || n != 0 {
+	if n, err := s.StopLeases(ctx, "op", LeaseFilter{Actor: "alice", Tenant: "app/org/org"}); err != nil || n != 0 {
 		t.Errorf("all of one end already: %d, %v", n, err)
 	}
 	if _, err := s.Start(ctx, "alice", one.ID, "late", Run{Command: "true"}); !errors.Is(err, ErrStale) {

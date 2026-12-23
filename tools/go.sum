@@ -1,3 +1,5 @@
+github.com/luminyra/atoll/sdk v0.0.0-20261223171136-74e9d411dfa3 h1:JZJGBv84w4ss+NVTVi0xai1ZDckNGYDNzwuK1UJUnK0=
+github.com/luminyra/atoll/sdk v0.0.0-20261223171136-74e9d411dfa3/go.mod h1:lSZSejoGirvWcyRIXPORzgUdxDWBTB2DgpgQNKjxn7Y=
 github.com/luminyra/conc v0.5.1 h1:mYmiIGKTF45qGvdkxmbHaPJvFXgJyeuiqaXD6GQNvXw=
 github.com/luminyra/conc v0.5.1/go.mod h1:wGEC8Q77KshiNth1dMiBZdFWc/IaQqQ5qmI9pHX3shk=
 github.com/luminyra/errs v0.2.0 h1:PRsmHChQ80yEfVVqBaqJVEXpW9/qd+FQqdAO9VDayB8=
