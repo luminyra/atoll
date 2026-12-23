@@ -490,17 +490,46 @@ func TestUnenforced(t *testing.T) {
 	p.change(func() { p.egressErr = isle.ErrUnenforced })
 	again()
 	state(t, s, "alice", l.ID, "starting")
-	if err := s.Upload(ctx, "alice", l.ID, "/a", strings.NewReader("x")); !errors.Is(err, ErrStale) {
-		t.Fatal(err)
+	upload := func(path string) chan error {
+		done := make(chan error, 1)
+		go func() { done <- s.Upload(ctx, "alice", l.ID, path, strings.NewReader("x")) }()
+		select {
+		case err := <-done:
+			t.Fatal("used without a policy", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		return done
 	}
+	done := upload("/a")
 	for range graceRunning {
 		again()
+	}
+	if err := <-done; !errors.Is(err, ErrStale) {
+		t.Fatal(err)
 	}
 	if l := state(t, s, "alice", l.ID, "ended"); l.EndReason != "network_unenforced" {
 		t.Fatal(l)
 	}
 	if p.created != 2 || p.started != 0 {
 		t.Fatal(p.created, p.started)
+	}
+
+	// One failed check alone holds calls up and fails none.
+	p.change(func() { p.egressErr = nil })
+	l = begin(t, s, "alice", "three")
+	c := launch(t, s, "alice", l.ID, "k")
+	p.change(func() { p.egressErr = isle.ErrUnenforced })
+	again()
+	state(t, s, "alice", l.ID, "starting")
+	if out, err := s.Output(ctx, "alice", l.ID, c.ID, 0, 0); err != nil || out.Done || len(out.Data) != 0 {
+		t.Fatal(out, err)
+	}
+	done = upload("/b")
+	p.change(func() { p.egressErr = nil })
+	again()
+	state(t, s, "alice", l.ID, "running")
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

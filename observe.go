@@ -69,6 +69,9 @@ func (h distrust) Handle(ctx context.Context, in distrustLease) (struct{}, error
  end_reason=CASE WHEN checks+1>=@grace AND desired='running' THEN 'network_unenforced' ELSE end_reason END,
  desired=CASE WHEN checks+1>=@grace THEN 'gone' ELSE desired END
  WHERE id=@id AND actual<>'gone' RETURNING desired='gone'`, cask.Args{"id": in.Lease.ID, "grace": grace})
+	if err == nil && !ended && in.Lease.StartedAt != nil {
+		slog.WarnContext(ctx, "atoll holds a sandbox until its network policy is confirmed", slog.String("lease", in.Lease.ID), slog.Any("error", in.Cause))
+	}
 	if err == nil && ended {
 		slog.ErrorContext(ctx, "atoll deletes a sandbox without a confirmed network policy", slog.String("lease", in.Lease.ID), slog.Any("error", in.Cause))
 	}

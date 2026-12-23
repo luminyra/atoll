@@ -84,6 +84,16 @@ func (l lease) usable() bool {
 	return l.Desired == "running" && l.Actual == "running" && l.Expires.After(time.Now())
 }
 
+// held reports whether a lease that was in use is out of it for a moment,
+// because the last check of its network policy failed. The next checks, a
+// second apart, put it back into use or end it.
+func (l lease) held() bool {
+	return l.Desired == "running" && l.Actual == "starting" && l.StartedAt != nil && l.Expires.After(time.Now())
+}
+
+// heldFor is how long a call waits for a lease that is held.
+const heldFor = 10 * time.Second
+
 // own returns the caller's lease. Every operation of the tenant API on a
 // lease, its commands and its files goes through here or through live. A
 // lease of another caller, or of another backend, is ErrDenied, like a
@@ -99,10 +109,12 @@ func (s *Service) own(ctx context.Context, id string) (lease, error) {
 }
 
 // live returns the caller's lease when its sandbox can be used, and ErrStale
-// when it cannot. It notes the use.
-func (s *Service) live(ctx context.Context, id string) (lease, error) {
-	l, err := s.own(ctx, id)
-	if err != nil {
+// when it cannot. It waits a moment for one that is held, and notes the use.
+func (s *Service) live(ctx context.Context, id string) (l lease, err error) {
+	if err := poll(ctx, heldFor, func() (bool, error) {
+		l, err = s.own(ctx, id)
+		return !l.held(), err
+	}); err != nil {
 		return l, err
 	}
 	if !l.usable() {

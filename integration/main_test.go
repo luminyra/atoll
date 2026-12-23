@@ -97,6 +97,21 @@ func run(m *testing.M) (code int) {
 }
 
 func (w *world) logs() {
+	rows, err := w.atollDB.Query("SELECT concat_ws(' ',id,desired,actual,end_reason,failure,created_at,ended_at) FROM leases ORDER BY created_at")
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var line string
+			_ = rows.Scan(&line)
+			fmt.Println("lease", line)
+		}
+	}
+	all, _ := os.ReadFile(filepath.Join(w.dir, "atoll.log"))
+	for line := range strings.Lines(string(all)) {
+		if (strings.Contains(line, `"WARN"`) || strings.Contains(line, `"ERROR"`)) && !strings.Contains(line, "share the kernel") {
+			fmt.Print(line)
+		}
+	}
 	for _, name := range []string{"ward.log", "atoll.log"} {
 		b, _ := os.ReadFile(filepath.Join(w.dir, name))
 		fmt.Printf("--- end of %s\n%s\n", name, b[max(0, len(b)-6000):])

@@ -520,7 +520,7 @@ func TestCrashes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	states := map[atoll.CommandState]int{}
+	states, lost := map[atoll.CommandState]int{}, 0
 	for i := range 5 {
 		key := fmt.Sprint("crash-", i)
 		done := make(chan struct{})
@@ -528,6 +528,15 @@ func TestCrashes(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 		s, err := alice.Create(ctx, atoll.Order{Template: "shell", Key: key})
 		<-done
+		if errors.Is(err, context.DeadlineExceeded) {
+			// atoll died between noting the creation and sending it. It must
+			// not try again, for it cannot know; the place becomes free 10
+			// minutes after the sandbox would have expired.
+			cancel()
+			lost++
+			abandoned(t, before)
+			continue
+		}
 		if err != nil {
 			cancel()
 			t.Fatalf("round %d: %v", i, err)
@@ -585,8 +594,32 @@ func TestCrashes(t *testing.T) {
 		}
 		stop(t, s)
 	}
-	t.Logf("commands ended up %v", states)
+	t.Logf("commands ended up %v, %d of 5 creations were lost", states, lost)
+	if lost == 5 {
+		t.Error("no sandbox came up")
+	}
 	if n, err := w.alive(); err != nil || n != before {
 		t.Errorf("%d sandboxes instead of %d, %v", n, before, err)
+	}
+}
+
+// abandoned checks that the one lease of a lost creation has no sandbox and
+// counts until atoll gives it up by itself, for which it is made older.
+func abandoned(t *testing.T, before int) {
+	t.Helper()
+	var id, reason string
+	if err := w.atollDB.QueryRow("SELECT id FROM leases WHERE actual='uncertain' AND failure='not_visible' AND checks>=3").Scan(&id); err != nil {
+		t.Fatal("no lost creation: ", err)
+	}
+	if n, err := w.alive(); err != nil || n != before {
+		t.Fatalf("%d sandboxes instead of %d, %v", n, before, err)
+	}
+	if _, err := w.atollDB.Exec("UPDATE leases SET expires=now()-interval '11 minutes',retry_at=NULL WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := await("the lease to be released", 30*time.Second, func() error {
+		return w.atollDB.QueryRow("SELECT end_reason FROM leases WHERE id=$1 AND actual='gone'", id).Scan(&reason)
+	}); err != nil || reason != "absent" {
+		t.Fatal(reason, err)
 	}
 }

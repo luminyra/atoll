@@ -399,6 +399,9 @@ func (h output) Handle(ctx context.Context, in readOutput) (Output, error) {
 			out.Done = c.Done()
 			return out.Done, nil
 		}
+		if l.held() {
+			return false, nil
+		}
 		if !l.usable() {
 			return false, refuse(ErrStale, "the output went with the sandbox")
 		}
@@ -435,8 +438,8 @@ func (h cancel) Handle(ctx context.Context, in cancelCommand) (Command, error) {
 	if c.State == "starting" {
 		return c, refuse(ErrStale, "the command is still starting")
 	}
-	if !l.usable() {
-		return c, refuse(ErrStale, "the sandbox is "+l.public().State)
+	if l, err = h.s.live(ctx, in.Lease); err != nil {
+		return c, err
 	}
 	if err := h.s.kill(ctx, l.ExternalID, c, "requested"); err != nil {
 		return c, err
