@@ -441,8 +441,9 @@ func TestLimits(t *testing.T) {
 	fine("a fork bomb")
 	time.Sleep(6 * time.Second)
 
-	// The template allows 128 MiB of memory.
-	if _, r := sh(t, s, "head -c 300m /dev/zero | tail -n 1 >/dev/null"); r.ExitCode == nil || *r.ExitCode != 137 {
+	// The template allows 128 MiB of memory. The kernel ends the hog, or the
+	// shell that waits for it, but not the sandbox.
+	if _, r := sh(t, s, "head -c 300m /dev/zero | tail -n 1 >/dev/null"); r.State != atoll.CommandFailed || r.ExitCode == nil || *r.ExitCode != 137 && *r.ExitCode != -1 {
 		t.Errorf("300 MiB of memory: %+v", r)
 	}
 	if i, err := s.Info(t.Context()); err != nil || i.State != atoll.Running {
