@@ -54,6 +54,9 @@ func TestLocalVerify(t *testing.T) {
 		if !k.Passed || testing.Verbose() {
 			t.Logf("%s: %s: %v %s", k.Group, k.Name, k.Passed, k.Detail)
 		}
+		if k.Group == "limits" && !k.Passed {
+			t.Error(k.Name)
+		}
 	}
 	t.Logf("version %s, %d checks in %v, disk limit holds: %v", v.BackendVersion, len(v.Checks), time.Since(started).Round(time.Second), v.Disk)
 	want := os.Getenv("ATOLL_TEST_CONTAINED") != "false"

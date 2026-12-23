@@ -42,21 +42,22 @@ func (h observe) Handle(ctx context.Context, in observeLease) (struct{}, error) 
 	return struct{}{}, err
 }
 
-// How many checks of the network policy may fail in a row before the sandbox
-// is deleted: it takes a moment to be in place at first.
+// How many checks may fail in a row before the sandbox is deleted: the policy
+// and the sandbox's agent take a moment at first.
 const (
 	graceStarting = 15
 	graceRunning  = 3
 )
 
 // distrustLease is the input of Distrust: a lease as Reconcile read it, and
-// why its network policy could not be confirmed.
+// why it is not fit for use: network_unenforced or unreachable.
 type distrustLease struct {
-	Lease lease
-	Cause error
+	Lease  lease
+	Reason string
+	Cause  error
 }
 
-// distrust counts a failed check of the network policy, and asks for the
+// distrust counts a failed check of a sandbox, and asks for the
 // lease to end after a few. The sandbox is out of use from the first.
 type distrust struct{ s *Service }
 
@@ -65,15 +66,15 @@ func (h distrust) Handle(ctx context.Context, in distrustLease) (struct{}, error
 	if in.Lease.StartedAt != nil {
 		grace = graceRunning
 	}
-	ended, err := h.s.db.Get[bool](ctx, `UPDATE leases SET checks=checks+1,checked_at=now(),failure='network_unenforced',retry_at=now()+interval '1 second',
- end_reason=CASE WHEN checks+1>=@grace AND desired='running' THEN 'network_unenforced' ELSE end_reason END,
+	ended, err := h.s.db.Get[bool](ctx, `UPDATE leases SET checks=checks+1,checked_at=now(),failure=@reason,retry_at=now()+interval '1 second',
+ end_reason=CASE WHEN checks+1>=@grace AND desired='running' THEN @reason ELSE end_reason END,
  desired=CASE WHEN checks+1>=@grace THEN 'gone' ELSE desired END
- WHERE id=@id AND actual<>'gone' RETURNING desired='gone'`, cask.Args{"id": in.Lease.ID, "grace": grace})
+ WHERE id=@id AND actual<>'gone' RETURNING desired='gone'`, cask.Args{"id": in.Lease.ID, "reason": in.Reason, "grace": grace})
 	if err == nil && !ended && in.Lease.StartedAt != nil {
 		slog.WarnContext(ctx, "atoll holds a sandbox until its network policy is confirmed", slog.String("lease", in.Lease.ID), slog.Any("error", in.Cause))
 	}
 	if err == nil && ended {
-		slog.ErrorContext(ctx, "atoll deletes a sandbox without a confirmed network policy", slog.String("lease", in.Lease.ID), slog.Any("error", in.Cause))
+		slog.ErrorContext(ctx, "atoll deletes a sandbox that is not fit for use", slog.String("lease", in.Lease.ID), slog.String("reason", in.Reason), slog.Any("error", in.Cause))
 	}
 	return struct{}{}, err
 }

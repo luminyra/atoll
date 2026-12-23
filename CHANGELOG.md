@@ -30,6 +30,8 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - **Breaking:** a sandbox belongs to who created it. Others of the same organization no longer see it.
 - atoll checks tokens with Ward's public keys, and asks Ward only for creations and extensions. Machines may call. It needs a ward with `POST /v1/authz/principals`.
 - Every sandbox has a network policy. It is ready only once the policy is in force, which is checked again every 30 seconds; without it, the sandbox is deleted. While a failed check is repeated, calls wait up to ten seconds instead of failing.
+- A sandbox is ready only once its agent answers, so that the first command does not fail. One that never does ends as `unreachable`.
+- `atoll verify` warns of an agent that keeps memory of every request, as OpenSandbox's `execd:v1.1.0` does. Use `execd:release-1.3.0`.
 - Sandboxes are reconciled in parallel, so that a slow one does not hold up the others.
 - A lease whose creation has no known outcome is released ten minutes after its expiry when three lookups found nothing. `resolve-absent` remains for a backend that is lost.
 - Stopping a sandbox of one's own no longer needs a role.

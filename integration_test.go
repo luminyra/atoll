@@ -533,6 +533,38 @@ func TestUnenforced(t *testing.T) {
 	}
 }
 
+// TestUnreachable: a sandbox that runs is not in use before it answers.
+func TestUnreachable(t *testing.T) {
+	ctx := t.Context()
+	p := newFake()
+	s := ready(t, p, Config{})
+	p.change(func() { p.agentErr = isle.ErrUnknown })
+	l, err := s.Apply(ctx, "alice", "one", Order{Template: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := func() { execute(t, s, "UPDATE leases SET retry_at=NULL WHERE actual<>'gone'"); sweep(t, s) }
+	sweep(t, s)
+	state(t, s, "alice", l.ID, "starting")
+	p.change(func() { p.agentErr = nil })
+	again()
+	state(t, s, "alice", l.ID, "running")
+	// Later, that is for the commands to find out.
+	p.change(func() { p.agentErr = isle.ErrUnknown })
+	again()
+	state(t, s, "alice", l.ID, "running")
+
+	if l, err = s.Apply(ctx, "alice", "two", Order{Template: "build"}); err != nil {
+		t.Fatal(err)
+	}
+	for range graceStarting + 2 {
+		again()
+	}
+	if l := state(t, s, "alice", l.ID, "ended"); l.EndReason != "unreachable" || len(p.sandboxes) != 1 {
+		t.Fatal(l, len(p.sandboxes))
+	}
+}
+
 func TestCommands(t *testing.T) {
 	ctx := t.Context()
 	p := newFake()

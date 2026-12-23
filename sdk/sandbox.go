@@ -50,7 +50,8 @@ type Info struct {
 	Version  int    `json:"version"`
 	State    State  `json:"state"`
 	// EndReason says why the sandbox ends or ended: stopped, expired,
-	// failed, refused, missing, absent, revoked or network_unenforced.
+	// failed, refused, missing, absent, revoked, unreachable or
+	// network_unenforced.
 	EndReason  string     `json:"end_reason"`
 	CPU        int        `json:"cpu"`
 	MemoryMiB  int        `json:"memory_mib"`

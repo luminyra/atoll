@@ -85,7 +85,7 @@ type fake struct {
 	loseCreate, loseStart bool
 	createErr, startErr   error
 	deleteErr, findErr    error
-	egressErr             error
+	egressErr, agentErr   error
 	// during runs in a call, by its name, before it acts.
 	during func(call string)
 }
@@ -302,6 +302,9 @@ func (f *fake) List(_ context.Context, id, dir string) ([]isle.FileInfo, error) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, err := f.box(id)
+	if err == nil {
+		err = f.agentErr
+	}
 	if err != nil {
 		return nil, err
 	}

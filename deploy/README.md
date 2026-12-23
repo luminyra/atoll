@@ -31,6 +31,8 @@ Install server 1.3.0 with [opensandbox.toml](opensandbox.toml), for atoll alone:
 | `egress.mode` | `dns`: a sandbox reaches any address, and through port 44772, which asks for no password, runs commands as root in the others | `dns+nft` |
 | `docker.publish_host` | every address of the machine, so that others reach that port from outside | `127.0.0.1` |
 
+Also set `runtime.execd_image` to `opensandbox/execd:release-1.3.0`. The `v1.1.0` of OpenSandbox's example keeps about 50 KB of the sandbox's memory for every request: watching one command for ten minutes ended a sandbox of 128 MiB. `atoll verify` warns of it, under `limits`.
+
 atoll finds a wrong `egress.mode` by itself. **It cannot see a wrong `publish_host`**: check that from another machine, while a sandbox runs:
 
 ```sh

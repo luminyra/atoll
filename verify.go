@@ -161,6 +161,9 @@ func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress) (id stri
 				running, deadline = true, time.Now().Add(15*time.Second)
 			}
 			if err = p.CheckEgress(ctx, id, e); err == nil {
+				_, err = p.List(ctx, id, "/") // its agent answers
+			}
+			if err == nil {
 				return id, remove, nil
 			}
 		} else {
@@ -292,6 +295,9 @@ func (s *Service) probeNetwork(ctx context.Context, add func(group, name string,
 		}
 	}
 	closed, public, named := probes[0], probes[1], probes[2]
+	if err := s.probeAgent(ctx, closed.id, add); err != nil {
+		return err
+	}
 
 	// What works, so that what does not is the policy's doing.
 	web := target{probeDomain, "80"}
@@ -342,6 +348,25 @@ func (s *Service) probeNetwork(ctx context.Context, add func(group, name string,
 			add("peers", p.name+" does not reach the sandbox at "+t.host+" port "+t.port, got[t] == "blocked", got[t])
 		}
 	}
+	return nil
+}
+
+// probeAgent finds an agent that keeps a connection, and the memory for it,
+// of every request: watching a long command then ends the sandbox. Those of
+// OpenSandbox before release-1.3.0 do, which the server's example still names.
+func (s *Service) probeAgent(ctx context.Context, id string, add func(group, name string, passed bool, detail string)) error {
+	const requests = 60
+	for range requests {
+		if _, err := s.c.Provider.List(ctx, id, "/"); err != nil {
+			return err
+		}
+	}
+	out, err := s.shell(ctx, id, "cat /proc/net/tcp /proc/net/tcp6 | awk '$4==\"01\"' | wc -l")
+	if err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	add("limits", "a sandbox's agent closes its connections", err == nil && n < requests, strings.TrimSpace(out)+" open after "+strconv.Itoa(requests)+" requests")
 	return nil
 }
 

@@ -140,23 +140,29 @@ func (h reconcile) step(ctx context.Context, id string) error {
 }
 
 // admit records what the provider said of a sandbox, and puts one that runs
-// into use once its network policy is confirmed.
+// into use once its network policy is confirmed and it answers.
 func (h reconcile) admit(ctx context.Context, l lease, x isle.Instance) error {
 	s, c := h.s, h.s.cmd()
-	var unenforced error
+	var unfit error
 	if x.State == isle.StateRunning {
 		v, err := s.versionOf(ctx, l)
 		if err != nil {
 			return err
 		}
-		unenforced = s.c.Provider.CheckEgress(ctx, x.ID, s.egress(v))
+		unfit = s.c.Provider.CheckEgress(ctx, x.ID, s.egress(v))
 	}
-	ready := x.State == isle.StateRunning && unenforced == nil
+	ready, reason := x.State == isle.StateRunning && unfit == nil, "network_unenforced"
+	if ready && l.StartedAt == nil {
+		// It takes no commands or files for a moment after it runs.
+		if _, unfit = s.c.Provider.List(ctx, x.ID, "/"); unfit != nil {
+			ready, reason = false, "unreachable"
+		}
+	}
 	if _, err := c.observe.Handle(ctx, observeLease{ID: l.ID, Instance: x, Enforced: ready}); err != nil {
 		return err
 	}
-	if unenforced != nil {
-		_, err := c.distrust.Handle(ctx, distrustLease{Lease: l, Cause: unenforced})
+	if unfit != nil {
+		_, err := c.distrust.Handle(ctx, distrustLease{Lease: l, Reason: reason, Cause: unfit})
 		return err
 	}
 	if ready && l.StartedAt == nil && s.c.Started != nil {

@@ -18,7 +18,7 @@ level = "INFO"
 
 [runtime]
 type = "docker"
-execd_image = "opensandbox/execd:v1.1.0"
+execd_image = "opensandbox/execd:release-1.3.0" # ! the example's v1.1.0 keeps memory of every request until the sandbox dies
 
 [storage]
 allowed_host_paths = [] # no directory of the machine in a sandbox
