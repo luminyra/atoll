@@ -117,7 +117,8 @@ func (h downloads) Handle(ctx context.Context, in downloadFile) (download, error
 	}{&capped{r: body, left: h.s.c.Limits.FileBytes}, body}}, nil
 }
 
-// Files returns what a directory of the caller's sandbox holds.
+// Files returns what a directory of the caller's sandbox holds. One of
+// thousands of entries is isle.ErrInvalid.
 func (s *Service) Files(ctx context.Context, token, lease, dir string) ([]File, error) {
 	return s.cmd().files.Handle(ctx, listFiles{Token: token, Lease: lease, Dir: dir})
 }
@@ -136,6 +137,9 @@ func (h files) Handle(ctx context.Context, in listFiles) ([]File, error) {
 		return nil, err
 	}
 	list, err := h.s.c.Provider.List(ctx, l.ExternalID, in.Dir)
+	if errors.Is(err, isle.ErrTooLarge) {
+		return nil, refuse(isle.ErrInvalid, "the directory holds too much to list; run ls or find in the sandbox")
+	}
 	out := make([]File, len(list))
 	for i, f := range list {
 		out[i] = File(f)

@@ -34,7 +34,8 @@ func local(t *testing.T) (Provider, Config) {
 	}
 	defer c.Close()
 	host := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
-	return p, Config{BackendID: "local", Provider: p, Identity: cast(), Hosts: []netip.Prefix{netip.PrefixFrom(host, 32)}, Disk: Disk{Interval: time.Minute, MinFreeMiB: 1}}
+	return p, Config{BackendID: "local", Provider: p, Identity: cast(), Hosts: []netip.Prefix{netip.PrefixFrom(host, 32)}, NoPublicAddress: true, Local: true,
+		Disk: Disk{Interval: time.Minute, MinFreeMiB: 1, Separate: true}}
 }
 
 // TestLocalVerify must find, with ATOLL_TEST_CONTAINED=false, a failure of a server that does
@@ -54,7 +55,7 @@ func TestLocalVerify(t *testing.T) {
 		if !k.Passed || testing.Verbose() {
 			t.Logf("%s: %s: %v %s", k.Group, k.Name, k.Passed, k.Detail)
 		}
-		if k.Group == "limits" && !k.Passed {
+		if (k.Group == "limits" || k.Group == "resources") && !k.Passed {
 			t.Error(k.Name)
 		}
 	}
@@ -148,6 +149,21 @@ func TestLocalLease(t *testing.T) {
 	defer r.Close()
 	if b, err := io.ReadAll(r); err != nil || string(b) != "content" {
 		t.Fatalf("download %q, %v", b, err)
+	}
+	// Where links lead, with the readlink of Alpine.
+	if k, err = s.Start(t.Context(), "alice", l.ID, "k2", Run{Command: "cd /work && ln -s deep/er/a* notes && ln -s /work/deep d && ln -s /nowhere/at/all gone", TimeoutSeconds: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if k, err = s.Command(t.Context(), "alice", l.ID, k.ID, 20*time.Second); err != nil || k.State != "succeeded" {
+		t.Fatalf("command %+v, %v", k, err)
+	}
+	for path, want := range map[string]string{
+		"/": "/", "/work/empty": "/work/empty", "/work/notes": "/work/deep/er/a b.txt", "/work/d/er": "/work/deep/er",
+		"/work/d/new/it's": "/work/deep/new/it's", "/new/a": "/new/a", "/work/gone": "",
+	} {
+		if got, err := s.RealPath(t.Context(), "alice", l.ID, path); got != want || (err != nil) != (want == "") {
+			t.Errorf("%s leads to %q, %v", path, got, err)
+		}
 	}
 	if err := s.Remove(t.Context(), "alice", l.ID, "/work/empty"); err != nil {
 		t.Fatal(err)

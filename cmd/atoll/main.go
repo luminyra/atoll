@@ -10,6 +10,9 @@
 //	atoll template revoke NAME VERSION               end every lease of a version, for good
 //	atoll quota set TENANT LEASES CPU MEMORY_MIB     give a tenant limits of its own
 //	atoll quota clear TENANT                         give it the configured ones again
+//	atoll lease list [--actor ID] [--tenant TENANT]  list active leases, whose they are and what they run
+//	atoll lease stop ID | --actor ID | --tenant TENANT
+//	                                                 end leases at once, with everything in them
 //	atoll review                                     list leases that need review
 //	atoll resolve-absent LEASE CHECKS EVIDENCE_REF   confirm a lease's sandbox is gone
 //	atoll check                                      validate the configuration and exit
@@ -27,7 +30,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/luminyra/atoll"
@@ -44,32 +49,38 @@ const usage = `usage: atoll [flags]
        atoll verify | review | check | version [flags]
        atoll resolve-absent LEASE CHECKS EVIDENCE_REF [flags]
        atoll template publish FILE | list | rollback NAME VERSION | disable NAME | enable NAME | revoke NAME VERSION [flags]
+       atoll lease list [--actor ID] [--tenant TENANT] | stop ID | stop --actor ID | stop --tenant TENANT [flags]
        atoll quota set TENANT LEASES CPU MEMORY_MIB | clear TENANT [flags]`
 
 // operation is an operators' command: its arguments, before the flags, and
-// what it does, returning what to print.
+// what it does, returning what to print. One that selects leases gets the ID,
+// the actor and the tenant, empty where not given.
 type operation struct {
-	args int
-	run  func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error)
+	args    int
+	selects bool
+	run     func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error)
 }
 
 var operations = map[string]operation{
-	"verify": {0, func(ctx context.Context, op atoll.Operator, operator string, _ []string) (any, error) {
+	"verify": {args: 0, run: func(ctx context.Context, op atoll.Operator, operator string, _ []string) (any, error) {
 		v, err := op.Verify(ctx, operator)
-		if err == nil && (!v.Network || !v.Peers) {
+		if err == nil && (!v.Network || !v.Peers || !v.Resources) {
 			err = errors.New("the backend does not contain its sandboxes: no leases are admitted")
+		}
+		if err == nil {
+			err = op.Admits(ctx)
 		}
 		return v, err
 	}},
-	"review": {0, func(ctx context.Context, op atoll.Operator, _ string, _ []string) (any, error) { return op.Review(ctx) }},
-	"resolve-absent": {3, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"review": {args: 0, run: func(ctx context.Context, op atoll.Operator, _ string, _ []string) (any, error) { return op.Review(ctx) }},
+	"resolve-absent": {args: 3, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		n, err := number(args[1])
 		if err != nil {
 			return nil, err
 		}
 		return nil, op.ResolveAbsent(ctx, args[0], n, operator, args[2])
 	}},
-	"template publish": {1, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"template publish": {args: 1, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		data, err := os.ReadFile(args[0])
 		if err != nil {
 			return nil, err
@@ -81,23 +92,23 @@ var operations = map[string]operation{
 		n, err := op.Publish(ctx, operator, d)
 		return map[string]any{"template": d.Name, "version": n}, err
 	}},
-	"template list": {0, func(ctx context.Context, op atoll.Operator, _ string, _ []string) (any, error) {
+	"template list": {args: 0, run: func(ctx context.Context, op atoll.Operator, _ string, _ []string) (any, error) {
 		return op.Templates(ctx)
 	}},
-	"template rollback": {2, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"template rollback": {args: 2, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		n, err := number(args[1])
 		if err != nil {
 			return nil, err
 		}
 		return nil, op.Rollback(ctx, operator, args[0], n)
 	}},
-	"template disable": {1, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"template disable": {args: 1, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		return nil, op.Disable(ctx, operator, args[0], true)
 	}},
-	"template enable": {1, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"template enable": {args: 1, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		return nil, op.Disable(ctx, operator, args[0], false)
 	}},
-	"template revoke": {2, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"template revoke": {args: 2, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		n, err := number(args[1])
 		if err != nil {
 			return nil, err
@@ -105,7 +116,14 @@ var operations = map[string]operation{
 		ended, err := op.Revoke(ctx, operator, args[0], n)
 		return map[string]any{"leases_ended": ended}, err
 	}},
-	"quota set": {4, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"lease list": {selects: true, run: func(ctx context.Context, op atoll.Operator, _ string, args []string) (any, error) {
+		return op.Leases(ctx, atoll.LeaseFilter{ID: args[0], Actor: args[1], Tenant: args[2]})
+	}},
+	"lease stop": {selects: true, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+		n, err := op.StopLeases(ctx, operator, atoll.LeaseFilter{ID: args[0], Actor: args[1], Tenant: args[2]})
+		return map[string]any{"leases_ended": n}, err
+	}},
+	"quota set": {args: 4, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		var n [3]int
 		for i := range n {
 			var err error
@@ -115,7 +133,7 @@ var operations = map[string]operation{
 		}
 		return nil, op.SetQuota(ctx, operator, args[0], &atoll.Quota{Leases: n[0], CPU: n[1], MemoryMiB: n[2]})
 	}},
-	"quota clear": {1, func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
+	"quota clear": {args: 1, run: func(ctx context.Context, op atoll.Operator, operator string, args []string) (any, error) {
 		return nil, op.SetQuota(ctx, operator, args[0], nil)
 	}},
 }
@@ -125,6 +143,34 @@ func definition(data []byte) (d atoll.Definition, err error) {
 		return d, srv.UsageError(err)
 	}
 	return d, nil
+}
+
+// selection takes an ID in front, and --actor and --tenant anywhere, out of
+// the arguments of a command. What is left are flags.
+func selection(args []string) (chosen, flags []string, err error) {
+	chosen = make([]string, 3)
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		chosen[0], args = args[0], args[1:]
+	}
+	for i := 0; i < len(args); i++ {
+		name, value, given := strings.Cut(args[i], "=")
+		at := slices.Index([]string{"actor", "tenant"}, strings.TrimLeft(name, "-")) + 1
+		if at == 0 || !strings.HasPrefix(name, "-") {
+			flags = append(flags, args[i])
+			continue
+		}
+		if !given && i+1 < len(args) {
+			i++
+			value = args[i]
+		}
+		// An empty one, perhaps an unset variable of a script, must not
+		// select everything.
+		if value == "" || strings.HasPrefix(value, "-") || chosen[at] != "" {
+			return nil, nil, errors.New(usage)
+		}
+		chosen[at] = value
+	}
+	return chosen, flags, nil
 }
 
 func number(s string) (int, error) {
@@ -152,15 +198,22 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 		return err
 	}
 	name, rest := args[0], args[1:]
-	if (name == "template" || name == "quota") && len(rest) > 0 {
+	if (name == "template" || name == "quota" || name == "lease") && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
 	}
 	c, ok := operations[name]
 	if !ok || len(rest) < c.args {
 		return srv.UsageError(errors.New(usage))
 	}
-	return app.Operate(ctx, rest[c.args:], o, func(op atoll.Operator, operator string) error {
-		out, err := c.run(ctx, op, operator, rest[:c.args])
+	given, flags := rest[:c.args], rest[c.args:]
+	if c.selects {
+		var err error
+		if given, flags, err = selection(rest); err != nil || name == "lease stop" && strings.Join(given, "") == "" {
+			return srv.UsageError(errors.New(usage))
+		}
+	}
+	return app.Operate(ctx, flags, o, func(op atoll.Operator, operator string) error {
+		out, err := c.run(ctx, op, operator, given)
 		if out != nil {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")

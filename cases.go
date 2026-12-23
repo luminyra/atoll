@@ -49,6 +49,7 @@ type cases struct {
 	upload        writ.Command[uploadFile, struct{}]
 	download      writ.Query[downloadFile, download]
 	files         writ.Query[listFiles, []File]
+	realPath      writ.Query[findRealPath, string]
 	remove        writ.Command[removeFile, struct{}]
 	attach        writ.Command[attachSession, crew.Opened]
 	record        writ.Command[recordResult, struct{}]
@@ -61,6 +62,7 @@ type cases struct {
 	rollback      writ.Command[rollbackTemplate, struct{}]
 	disable       writ.Command[disableTemplate, struct{}]
 	revoke        writ.Command[revokeVersion, int]
+	stopLeases    writ.Command[stopLeases, int]
 	setQuota      writ.Command[setQuota, struct{}]
 	verify        writ.Command[verifyBackend, Verification]
 
@@ -114,6 +116,7 @@ func (s *Service) build() {
 		upload:        writ.NewCommand("files.Upload", upload{s}, useCase(validate, known)...),
 		download:      writ.NewQuery("files.Download", downloads{s}, useCase(validate, known)...),
 		files:         writ.NewQuery("files.List", files{s}, useCase(validate, known)...),
+		realPath:      writ.NewQuery("files.RealPath", realPath{s}, useCase(validate, known)...),
 		remove:        writ.NewCommand("files.Remove", remove{s}, useCase(validate, known)...),
 		attach:        writ.NewCommand("sessions.Attach", attach{s}, useCase()...),
 		record:        writ.NewCommand("sessions.Record", record{s}, useCase(validate)...),
@@ -126,6 +129,7 @@ func (s *Service) build() {
 		rollback:      writ.NewCommand("templates.Rollback", rollback{s}, useCase(tx)...),
 		disable:       writ.NewCommand("templates.Disable", disable{s}, useCase(tx)...),
 		revoke:        writ.NewCommand("templates.Revoke", revoke{s}, useCase(tx)...),
+		stopLeases:    writ.NewCommand("leases.StopMany", stopper{s}, useCase(validate, tx)...),
 		setQuota:      writ.NewCommand("quotas.Set", quota{s}, useCase(validate, tx)...),
 		verify:        writ.NewCommand("backend.Verify", verify{s}, useCase()...),
 

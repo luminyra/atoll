@@ -166,6 +166,10 @@ func (s *Service) endpoints() map[string]endpoint {
 			list, err := s.Files(r.Context(), t, r.PathValue("id"), r.URL.Query().Get("dir"))
 			return map[string]any{"files": list}, err
 		},
+		"GET /v1/leases/{id}/files/real": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
+			p, err := s.RealPath(r.Context(), t, r.PathValue("id"), r.URL.Query().Get("path"))
+			return map[string]string{"path": p}, err
+		},
 	}
 }
 

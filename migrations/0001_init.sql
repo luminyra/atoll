@@ -114,6 +114,7 @@ CREATE TABLE verifications (
     denied_hash text NOT NULL,
     network boolean NOT NULL,
     peers boolean NOT NULL,
+    resources boolean NOT NULL,
     disk boolean NOT NULL,
     checks jsonb NOT NULL,
     operator text NOT NULL,

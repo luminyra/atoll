@@ -7,10 +7,12 @@
 # the only value there is: atoll does not support code of external users.
 users = "internal"
 
-addr = "127.0.0.1:9148" # put TLS in front, or use [identity]
+# Requests carry access tokens. An address that others reach needs [identity],
+# which serves TLS, or behind_tls_proxy = true if only a TLS proxy reaches it.
+addr = "127.0.0.1:9148"
 backend_id = "sandboxes-1" # a name of this OpenSandbox server; do not change it
 provider = "opensandbox"
-origin = "http://127.0.0.1:8080"
+origin = "http://127.0.0.1:8080" # on this machine: see README.md before you think of another
 isolation = "container"
 # atoll's own test sandboxes: Alpine 3.23, by its digest.
 probe_image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
@@ -24,10 +26,13 @@ issuer = "https://ward.example.com"
 apps = ["01a2a2b4-0000-7000-8000-000000000000"] # the Ward apps whose users and machines may call
 
 [network]
-# Every address of this machine that is not in a private network, and what
-# else on the public Internet no sandbox may reach. Changing the list ends the
-# sandboxes that run, and asks for atoll verify again.
-hosts = ["203.0.113.10", "2001:db8::10"]
+# Every public address of this machine, IPv4 and IPv6, also one that a router or
+# the cloud translates; and its name servers if they are public, or sandboxes
+# without network reach all their ports. Sandboxes are denied these. Changing
+# the list ends the sandboxes that run, and asks for atoll verify again.
+hosts = ["REPLACE WITH THE PUBLIC ADDRESSES OF THIS MACHINE"]
+# If no public address leads to this machine, name its private ones and say so:
+# no_public_address = true
 
 [database]
 url = "postgres://atoll@db.example.com:5432/atoll?sslmode=verify-full"
@@ -53,5 +58,9 @@ output_mib = 64 # of a command
 max_mib = 512
 
 [disk]
+# Set this once Docker's data has a partition of its own. Without it atoll hands
+# out no sandboxes: Docker limits neither volumes nor logs, so that one sandbox
+# can fill the disk.
+# separate_partition = true
 interval = "5m"
 min_free_mib = 10240 # less admits no new sandboxes

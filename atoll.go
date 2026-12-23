@@ -59,6 +59,7 @@ type Provider interface {
 	isle.Provider
 	isle.Commander
 	isle.Files
+	isle.Executor
 	isle.Extender
 	isle.EgressChecker
 	isle.Versioner
@@ -111,8 +112,16 @@ type Config struct {
 	// Hosts are the addresses of the machine that runs the sandboxes, and
 	// whatever else on the public Internet they must not reach. Every
 	// sandbox is denied them, as it is every internal network. At least one
-	// is required: only its operator knows the public address of a machine.
+	// is required, and must pass CheckHosts: only its operator knows the
+	// public address of a machine.
 	Hosts []netip.Prefix
+	// NoPublicAddress confirms that the machine has no address on the public
+	// Internet, not one that a router or a cloud translates for it either.
+	// Without it, one of Hosts must be public.
+	NoPublicAddress bool
+	// Local says that the sandboxes' machine is the one atoll runs on. Verify
+	// then also finds public addresses of it that Hosts lacks.
+	Local bool
 	// ProbeImage runs atoll's own sandboxes, those of Verify and of the disk
 	// readings. It needs sh, nc, wget, ip and df, as Alpine has. Empty uses
 	// DefaultProbeImage.
@@ -131,7 +140,7 @@ type Config struct {
 }
 
 // DefaultProbeImage is Alpine 3.23.
-const DefaultProbeImage = "alpine:3.23"
+const DefaultProbeImage = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 
 // Disk closes admission while the disk under the sandboxes is nearly full.
 // No API tells what one sandbox uses, so atoll reads the free space in a
@@ -139,6 +148,11 @@ const DefaultProbeImage = "alpine:3.23"
 type Disk struct {
 	Interval   time.Duration
 	MinFreeMiB int64
+	// Separate confirms that the backend keeps all that sandboxes write on a
+	// partition of its own, so that a sandbox which fills it does not take
+	// the machine down. Leases are admitted with it, or when Verify found
+	// that every place a sandbox can write to is limited.
+	Separate bool
 }
 
 // Observer is told what metrics need. Its functions may be nil.
@@ -182,8 +196,11 @@ var migrations embed.FS
 
 // New migrates db and returns the controller of c.Provider's sandboxes.
 func New(ctx context.Context, db *cask.DB, c Config) (*Service, error) {
-	if c.Identity == nil || len(c.Hosts) == 0 {
+	if c.Identity == nil {
 		return nil, isle.ErrInvalid
+	}
+	if err := CheckHosts(c.Hosts, c.NoPublicAddress); err != nil {
+		return nil, err
 	}
 	s, err := newService(db, c)
 	if err != nil {

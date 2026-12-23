@@ -1,6 +1,8 @@
 # The OpenSandbox server 1.3.0 of atoll, on the sandboxes' machine:
 #
-#   OPENSANDBOX_SERVER_API_KEY=... uvx opensandbox-server@1.3.0 --config opensandbox.toml
+#   uv venv /opt/opensandbox-server
+#   uv pip install --python /opt/opensandbox-server --require-hashes -r opensandbox-requirements.txt
+#   OPENSANDBOX_SERVER_API_KEY=... /opt/opensandbox-server/bin/opensandbox-server --config opensandbox.toml
 #
 # The settings that differ from OpenSandbox's own example are marked with !.
 # See README.md for why each matters.
@@ -18,7 +20,9 @@ level = "INFO"
 
 [runtime]
 type = "docker"
-execd_image = "opensandbox/execd:release-1.3.0" # ! the example's v1.1.0 keeps memory of every request until the sandbox dies
+# ! release-1.3.0. The example's v1.1.0 keeps memory of every request until the
+# sandbox dies.
+execd_image = "opensandbox/execd@sha256:98b148fd299dd1b806692a9fcedc489e6ce1eaf69bf6e55d41b79cf4f6a52167"
 
 [storage]
 allowed_host_paths = [] # no directory of the machine in a sandbox
@@ -42,6 +46,8 @@ pids_limit = 1024                   # ! processes of one sandbox
 mode = "direct"
 
 [egress]
-image = "opensandbox/egress:v1.1.7"
+# ! v1.1.7, by its digest: it enforces the network policy, with more rights than
+# a sandbox has. Run atoll verify again after changing an image.
+image = "opensandbox/egress@sha256:db7345d567b0970f384b8e3fa7a93a71b7f43d4b16bb2009de34096e9a87b3b5"
 mode = "dns+nft" # ! the default, dns, does not stop connections to addresses
 readiness_timeout_seconds = 30.0

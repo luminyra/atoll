@@ -29,6 +29,15 @@ type Operator interface {
 	// Verify tests, with sandboxes of its own, that the backend contains
 	// what it runs, and records the result.
 	Verify(ctx context.Context, operator string) (Verification, error)
+	// Admits returns nil when atoll would admit a lease that fits, and else
+	// why not.
+	Admits(context.Context) error
+	// Leases lists the active leases that f names, all without one, the
+	// oldest first.
+	Leases(ctx context.Context, f LeaseFilter) ([]ActiveLease, error)
+	// StopLeases ends the active leases that f names, which must name some,
+	// with what runs in them, and returns how many.
+	StopLeases(ctx context.Context, operator string, f LeaseFilter) (int, error)
 	// Review lists the leases whose creation has no known outcome.
 	Review(context.Context) ([]Unresolved, error)
 	ResolveAbsent(ctx context.Context, id string, checks int, operator, evidence string) error

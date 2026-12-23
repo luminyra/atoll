@@ -71,6 +71,7 @@ type fakeSandbox struct {
 	expires  time.Time
 	commands map[string]*fakeCommand
 	files    map[string][]byte
+	links    map[string]string
 }
 
 // fake is a backend in memory. Its fields, set under change, make it fail.
@@ -88,6 +89,8 @@ type fake struct {
 	egressErr, agentErr   error
 	// during runs in a call, by its name, before it acts.
 	during func(call string)
+	// shell, if set, runs every command at once and returns its output.
+	shell func(id, line string) string
 }
 
 func newFake() *fake { return &fake{sandboxes: map[string]*fakeSandbox{}, version: "1"} }
@@ -207,10 +210,31 @@ func (f *fake) Start(_ context.Context, id string, c isle.Command) (string, erro
 	f.started++
 	name := fmt.Sprintf("c%d", f.n)
 	s.commands[name] = &fakeCommand{Command: c, status: isle.CommandStatus{Running: true, Started: time.Now()}}
+	if f.shell != nil {
+		s.commands[name].status, s.commands[name].output = isle.CommandStatus{}, []byte(f.shell(id, c.Line))
+	}
 	if f.loseStart {
 		return "", isle.ErrUnknown
 	}
 	return name, nil
+}
+
+// Exec answers what RealPath asks, from links.
+func (f *fake) Exec(_ context.Context, id, line string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, err := f.box(id)
+	if err != nil {
+		return "", err
+	}
+	path, _, _ := strings.Cut(strings.TrimPrefix(line, "p='"), "'")
+	if to, ok := s.links[path]; ok {
+		if to == "" {
+			return "", &isle.CommandError{Exit: leadsNowhere}
+		}
+		return to, nil
+	}
+	return path, nil
 }
 
 func (f *fake) find(id, command string) (*fakeCommand, error) {
@@ -327,4 +351,4 @@ func (f *fake) Remove(_ context.Context, id, path string) error {
 	return err
 }
 
-var testHosts = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
+var testHosts = []netip.Prefix{netip.MustParsePrefix("11.0.0.1/32")}

@@ -62,7 +62,8 @@ Every request carries `Authorization: Bearer` and a Ward access token. Errors ar
 | `GET …/commands/{cid}/output?cursor=0&wait=30s` | `{"data","cursor","done"}`: output from a position, in base64, and the next position |
 | `POST …/commands/{cid}/cancel` | End it with its children |
 | `PUT`, `GET`, `DELETE /v1/leases/{id}/files?path=/work/a` | Write, read, remove a file |
-| `GET /v1/leases/{id}/files/list?dir=/work` | What a directory holds |
+| `GET /v1/leases/{id}/files/list?dir=/work` | What a directory holds, up to 5000 entries |
+| `GET /v1/leases/{id}/files/real?path=/work/a` | Where a path leads: `{"path"}`, without symbolic links |
 
 ```sh
 base=http://127.0.0.1:9148/v1/leases; auth="Authorization: Bearer $WARD_TOKEN"
@@ -75,7 +76,7 @@ curl -H "$auth" -X DELETE "$base/$id"
 
 A command ends as `succeeded`, `failed`, `timed_out` or `canceled`, or as `unknown` when atoll lost track of it. An unknown command may have run: atoll does not start it again, and its caller decides.
 
-Creating and extending needs the Ward role `sandbox_builder`, in the app and in the organization the caller acts in, which atoll asks Ward for each time. Everything else needs a valid token of the one who created the sandbox. Losing the role, or being disabled, thus ends new sandboxes at once, and the use of old ones when the token expires.
+Creating and extending needs the Ward role `sandbox_builder`, in the app and in the organization the caller acts in, which atoll asks Ward for each time. Everything else needs a valid token of the one who created the sandbox. Whoever loses the role, or is disabled, thus gets no new sandbox at once, and cannot use the old ones once the token expired. **The old ones, and the commands in them, run on until they expire**, up to 24 hours; an operator ends them with `atoll lease stop --actor`.
 
 ## Operate it
 
@@ -86,12 +87,13 @@ atoll -config atoll.toml                     # serve
 atoll verify                                 # try the isolation of the backend; needed before the first sandbox
 atoll template publish template.toml         # also list, rollback, disable, enable, revoke
 atoll quota set APP/org/ORG 10 16 32768      # sandboxes, CPUs, MiB; clear takes it back
+atoll lease list                             # who has what; lease stop ID, --actor or --tenant ends it
 atoll review                                 # leases whose sandbox nobody can find
 ```
 
 `atoll -h` lists every setting, each a flag, an `ATOLL_` variable or a line of the TOML file. `/livez`, `/readyz` and `/metrics` are on `internal.addr`. The metrics `atoll.leases`, `atoll.lease.start.duration`, `atoll.lease.refusals` and `atoll.disk.free` tell how full it is and why it refuses. With `[discovery]` atoll registers in Consul and finds Ward by name, and with `[identity]` it serves mutual TLS and proves itself to Ward. Operators' changes are recorded, in the transaction that makes them, in a chained audit trail of [wake](https://github.com/luminyra/wake).
 
-Known limits, which the deployment guide explains: one sandbox can fill the disk of all where Docker does not enforce a disk limit; templates cannot open internal networks; a process that leaves its process group survives a cancel until the sandbox ends.
+Known limits, which the deployment guide explains: one sandbox can fill the disk of all, so Docker's data needs a partition of its own; OpenSandbox asks for no key on the way into a sandbox, so it must listen on loopback, where every local user is root in every sandbox; templates cannot open internal networks; a process that leaves its process group survives a cancel until the sandbox ends.
 
 ## Embed it
 

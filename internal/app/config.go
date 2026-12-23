@@ -7,8 +7,11 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"net"
 	"net/netip"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/luminyra/atoll"
@@ -17,6 +20,7 @@ import (
 	"github.com/luminyra/conf"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/disc/consul"
+	"github.com/luminyra/isle"
 	"github.com/luminyra/isle/opensandbox"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
@@ -31,9 +35,13 @@ import (
 // precedence, from a flag, an ATOLL_ variable, the TOML file that -config
 // or ATOLL_CONFIG names, or its default.
 type Config struct {
-	// Addr is the address of the lease API. Keep it on loopback or behind
-	// TLS.
-	Addr string `toml:"addr" env:"ADDR" default:"127.0.0.1:9148" usage:"address of the lease API"`
+	// Addr is the address of the lease API. Requests carry access tokens, so
+	// one that others reach needs Identity, which serves TLS, or
+	// BehindTLSProxy.
+	Addr string `toml:"addr" env:"ADDR" default:"127.0.0.1:9148" usage:"address of the lease API; one that is not loopback needs identity.enabled or behind_tls_proxy"`
+	// BehindTLSProxy confirms that a proxy which serves TLS is the only way
+	// to an Addr that others reach.
+	BehindTLSProxy bool `toml:"behind_tls_proxy" env:"BEHIND_TLS_PROXY" usage:"confirms that only a TLS proxy reaches an addr that is not loopback"`
 	// WardOrigin is Ward's origin: HTTPS, or HTTP on loopback; or
 	// disc:///ward-http, Ward's HTTP instances as discovery reports them.
 	// Serving requires it; the operators' commands do not.
@@ -45,8 +53,14 @@ type Config struct {
 	Provider string `toml:"provider" env:"PROVIDER" required:"true" usage:"sandbox provider: opensandbox"`
 	// ProviderKey is the provider's API key or token.
 	ProviderKey string `toml:"provider_key" env:"PROVIDER_KEY" secret:"true" usage:"provider API key"`
-	// Origin is the OpenSandbox server's origin.
-	Origin string `toml:"origin" env:"ORIGIN" usage:"OpenSandbox origin"`
+	// Origin is the OpenSandbox server's origin, on loopback. The server's
+	// proxy into the sandboxes checks no key: whoever reaches the server and
+	// knows a sandbox's ID runs commands in it as root.
+	Origin string `toml:"origin" env:"ORIGIN" usage:"OpenSandbox origin; one that is not loopback needs allow_remote_origin"`
+	// AllowRemoteOrigin confirms that the only way to an Origin elsewhere is
+	// a proxy that checks the OPEN-SANDBOX-API-KEY header or client
+	// certificates.
+	AllowRemoteOrigin bool `toml:"allow_remote_origin" env:"ALLOW_REMOTE_ORIGIN" usage:"confirms that a proxy in front of a remote origin checks the API key of every request"`
 	// Isolation is how the OpenSandbox server isolates its sandboxes, which
 	// it does not report: container or kata. gVisor is not possible, since
 	// OpenSandbox cannot restrict the network of its sandboxes.
@@ -55,8 +69,9 @@ type Config struct {
 	// people, and agents, that the operator trusts. It has no default, so
 	// that whoever deploys atoll reads this.
 	Users string `toml:"users" env:"USERS" usage:"whose code runs: internal, the only supported value; required to serve"`
-	// ProbeImage runs atoll's own sandboxes. Name it by its digest.
-	ProbeImage string          `toml:"probe_image" env:"PROBE_IMAGE" default:"alpine:3.23" usage:"image of atoll's own test sandboxes, an Alpine"`
+	// ProbeImage runs atoll's own sandboxes: Alpine 3.23. Name another by
+	// its digest too.
+	ProbeImage string          `toml:"probe_image" env:"PROBE_IMAGE" default:"alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2" usage:"image of atoll's own test sandboxes, an Alpine"`
 	Auth       Auth            `toml:"auth" env:"AUTH"`
 	Network    Network         `toml:"network" env:"NETWORK"`
 	Leases     Leases          `toml:"leases" env:"LEASES"`
@@ -95,6 +110,10 @@ type Network struct {
 	// public ones above all: atoll cannot find them out. Internal networks
 	// are always denied.
 	Hosts []string `toml:"hosts" env:"HOSTS" usage:"addresses or prefixes of the sandboxes' machine, denied to every sandbox; required to serve and to verify"`
+	// NoPublicAddress confirms that no address of the public Internet leads
+	// to the machine, not through a router or a cloud's translation either.
+	// Without it, Hosts must name a public one.
+	NoPublicAddress bool `toml:"no_public_address" env:"NO_PUBLIC_ADDRESS" usage:"confirms that no public address leads to the sandboxes' machine; else hosts must name one"`
 }
 
 // Leases bounds the active leases of each tenant, an organization or a
@@ -129,10 +148,15 @@ type Files struct {
 	MaxMiB int `toml:"max_mib" env:"MAX_MIB" default:"512" usage:"largest file up or down in MiB"`
 }
 
-// Disk stops new leases while the sandboxes' disk is nearly full.
+// Disk keeps sandboxes from filling the machine's disk.
 type Disk struct {
-	Interval   time.Duration `toml:"interval" env:"INTERVAL" default:"5m" usage:"how often a test sandbox reads the free disk space"`
-	MinFreeMiB int           `toml:"min_free_mib" env:"MIN_FREE_MIB" default:"10240" usage:"free disk space in MiB under which no lease is admitted"`
+	// SeparatePartition confirms that Docker keeps its data, those of the
+	// sandboxes and their logs, on a partition of its own. OpenSandbox
+	// limits no volume, so atoll verify finds that a sandbox can fill the
+	// disk, and atoll admits none without this.
+	SeparatePartition bool          `toml:"separate_partition" env:"SEPARATE_PARTITION" usage:"confirms that Docker's data has a partition of its own; needed unless atoll verify finds that all disk use is limited"`
+	Interval          time.Duration `toml:"interval" env:"INTERVAL" default:"5m" usage:"how often a test sandbox reads the free disk space"`
+	MinFreeMiB        int           `toml:"min_free_mib" env:"MIN_FREE_MIB" default:"10240" usage:"free disk space in MiB under which no lease is admitted"`
 }
 
 // Internal serves /livez, /readyz and /metrics, which clients must not
@@ -147,7 +171,19 @@ type Internal struct {
 func (c Config) Validate() error {
 	return veto.All(
 		veto.Field("provider", c.Provider, veto.OneOf("opensandbox")),
-		veto.When(c.Provider == "opensandbox", veto.Field("origin", c.Origin, veto.Required)),
+		veto.When(c.Provider == "opensandbox", veto.Field("origin", c.Origin, veto.Required, func(s string) error {
+			if s != "" && !c.localOrigin() && !c.AllowRemoteOrigin {
+				return veto.Fail("REMOTE_ORIGIN", "must be on loopback: OpenSandbox lets whoever reaches it into the sandboxes without a key; allow_remote_origin confirms a proxy that checks it")
+			}
+			return nil
+		})),
+		veto.Field("addr", c.Addr, func(s string) error {
+			host, _, err := net.SplitHostPort(s)
+			if err == nil && !loopback(host) && !c.Identity.Enabled && !c.BehindTLSProxy {
+				return veto.Fail("PLAINTEXT", "would take access tokens in the clear: use loopback, identity.enabled, or behind_tls_proxy to confirm that only a TLS proxy reaches it")
+			}
+			return nil
+		}),
 		veto.Field("ward_origin", c.WardOrigin, func(s string) error {
 			if _, ok := disc.Target(s); ok {
 				if !c.Discovery.Enabled {
@@ -168,8 +204,14 @@ func (c Config) Validate() error {
 			return nil
 		})),
 		veto.Field("network.hosts", c.Network.Hosts, func([]string) error {
-			_, err := c.hosts()
-			return err
+			hosts, err := c.hosts()
+			if err != nil || len(hosts) == 0 {
+				return err
+			}
+			if err := atoll.CheckHosts(hosts, c.Network.NoPublicAddress); err != nil {
+				return veto.Fail("HOSTS", strings.TrimPrefix(err.Error(), isle.ErrInvalid.Error()+": "))
+			}
+			return nil
 		}),
 		veto.Field("leases.limit", c.Leases.Limit, veto.Min(1)),
 		veto.Field("leases.cpu", c.Leases.CPU, veto.Min(1)),
@@ -186,6 +228,18 @@ func (c Config) Validate() error {
 		veto.Field("disk.interval", c.Disk.Interval, veto.Min(5*time.Second)),
 		veto.Field("disk.min_free_mib", c.Disk.MinFreeMiB, veto.Min(1)),
 	)
+}
+
+// loopback reports whether only this machine reaches a listener on host.
+func loopback(host string) bool {
+	a, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && a.Unmap().IsLoopback()
+}
+
+// localOrigin reports whether OpenSandbox runs on this machine.
+func (c Config) localOrigin() bool {
+	u, err := url.Parse(c.Origin)
+	return err == nil && loopback(u.Hostname())
 }
 
 // provider returns the configured sandbox provider.
@@ -217,13 +271,13 @@ func (c Config) controller() (atoll.Config, error) {
 	}
 	hosts, err := c.hosts()
 	return atoll.Config{
-		BackendID: c.BackendID, Provider: p, Hosts: hosts, ProbeImage: c.ProbeImage, Parallel: c.Leases.Parallel,
+		BackendID: c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, Parallel: c.Leases.Parallel,
 		Limits: atoll.Limits{
 			Leases: c.Leases.Limit, CPU: c.Leases.CPU, MemoryMiB: c.Leases.MemoryMiB,
 			TotalLeases: c.Capacity.Leases, TotalCPU: c.Capacity.CPU, TotalMemoryMiB: c.Capacity.MemoryMiB,
 			Commands: c.Commands.Limit, FileBytes: int64(c.Files.MaxMiB) << 20, OutputBytes: int64(c.Commands.OutputMiB) << 20,
 		},
-		Disk: atoll.Disk{Interval: c.Disk.Interval, MinFreeMiB: int64(c.Disk.MinFreeMiB)},
+		Disk: atoll.Disk{Interval: c.Disk.Interval, MinFreeMiB: int64(c.Disk.MinFreeMiB), Separate: c.Disk.SeparatePartition},
 	}, err
 }
 

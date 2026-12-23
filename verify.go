@@ -25,19 +25,27 @@ type Verification struct {
 	// again before leases are admitted.
 	Backend        string `json:"backend"`
 	BackendVersion string `json:"backend_version"`
-	// Network says that sandboxes reach only what their template allows, and
-	// Peers that they do not reach each other. Without both, no lease is
-	// admitted. Disk says that the backend enforces a disk limit; without
-	// it, one sandbox can fill the disk of all, and atoll only warns.
-	Network bool    `json:"network"`
-	Peers   bool    `json:"peers"`
-	Disk    bool    `json:"disk"`
-	Checks  []Check `json:"checks"`
+	// Network says that sandboxes reach only what their template allows,
+	// Peers that they do not reach each other, and Resources that their
+	// processes and memory are limited. Without all three, no lease is
+	// admitted. Disk says that a disk limit holds wherever a sandbox can
+	// write; without it, one sandbox can fill the disk of all, and
+	// Disk.Separate must confirm that it is not the machine's own.
+	Network   bool `json:"network"`
+	Peers     bool `json:"peers"`
+	Resources bool `json:"resources"`
+	Disk      bool `json:"disk"`
+	// Tried are the addresses of the machine that sandboxes tried to reach.
+	// An address that is not the machine's passes as well as one that the
+	// policy stops: compare them with the machine's.
+	Tried  []string `json:"tried"`
+	Checks []Check  `json:"checks"`
 }
 
 // Check is one test of a Verification.
 type Check struct {
-	// Group is network, peers, disk, or limits, whose failures only warn.
+	// Group is network, peers, resources, disk, or limits, whose failures
+	// only warn.
 	Group  string `json:"group"`
 	Name   string `json:"name"`
 	Passed bool   `json:"passed"`
@@ -65,8 +73,8 @@ type verify struct{ s *Service }
 
 func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, error) {
 	s := h.s
-	if len(s.c.Hosts) == 0 {
-		return Verification{}, refuse(isle.ErrInvalid, "name the addresses of the sandboxes' machine first")
+	if err := CheckHosts(s.c.Hosts, s.c.NoPublicAddress); err != nil {
+		return Verification{}, err
 	}
 	s.version.Lock()
 	s.version.value = ""
@@ -79,9 +87,23 @@ func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, err
 	add := func(group, name string, passed bool, detail string) {
 		v.Checks = append(v.Checks, Check{group, name, passed, detail})
 	}
+	if s.c.Local {
+		open, err := s.undenied()
+		detail := ""
+		if err != nil {
+			detail = err.Error()
+		} else if len(open) > 0 {
+			detail = fmt.Sprintf("add to network.hosts: %v", open)
+		}
+		add("network", "every address of this machine is denied", detail == "", detail)
+	}
+	for _, h := range s.c.Hosts {
+		v.Tried = append(v.Tried, sample(h).String())
+	}
 	if err := s.probeNetwork(ctx, add); err != nil {
-		add("network", "the tests ran to the end", false, err.Error())
-		add("peers", "the tests ran to the end", false, err.Error())
+		for _, group := range []string{"network", "peers", "resources"} {
+			add(group, "the tests ran to the end", false, err.Error())
+		}
 	}
 	s.probeDisk(ctx, add)
 	passed := func(group string) bool {
@@ -96,7 +118,7 @@ func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, err
 		}
 		return n > 0
 	}
-	v.Network, v.Peers, v.Disk = passed("network"), passed("peers"), passed("disk")
+	v.Network, v.Peers, v.Resources, v.Disk = passed("network"), passed("peers"), passed("resources"), passed("disk")
 	if v.Network && s.c.Disk.Interval > 0 {
 		// So that leases are admitted from now on, and not from the next
 		// reading of DiskJob.
@@ -108,14 +130,14 @@ func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, err
 		return v, err
 	}
 	err = s.db.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.db.Exec(ctx, `INSERT INTO verifications(id,backend,backend_version,denied_hash,network,peers,disk,checks,operator)
- VALUES(@id,@backend,@version,@denied,@network,@peers,@disk,@checks,@operator)`, cask.Args{
-			"id": v.ID, "backend": v.Backend, "version": version, "denied": s.deniedHash, "network": v.Network, "peers": v.Peers, "disk": v.Disk,
+		if _, err := s.db.Exec(ctx, `INSERT INTO verifications(id,backend,backend_version,denied_hash,network,peers,resources,disk,checks,operator)
+ VALUES(@id,@backend,@version,@denied,@network,@peers,@resources,@disk,@checks,@operator)`, cask.Args{
+			"id": v.ID, "backend": v.Backend, "version": version, "denied": s.deniedHash, "network": v.Network, "peers": v.Peers, "resources": v.Resources, "disk": v.Disk,
 			"checks": cask.JSON[[]Check]{V: v.Checks}, "operator": in.Operator,
 		}); err != nil {
 			return err
 		}
-		return s.record(ctx, in.Operator, "backend.verify", "backend", s.backend, map[string]any{"version": version, "network": v.Network, "peers": v.Peers, "disk": v.Disk})
+		return s.record(ctx, in.Operator, "backend.verify", "backend", s.backend, map[string]any{"version": version, "network": v.Network, "peers": v.Peers, "resources": v.Resources, "disk": v.Disk, "tried": v.Tried})
 	})
 	return v, err
 }
@@ -145,7 +167,7 @@ func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress) (id stri
 		}
 	}()
 	x, err := p.Create(ctx, isle.Spec{
-		Request: request, Template: "atoll-probe", Image: s.c.ProbeImage, CPU: 1, MemoryMiB: 256, DiskMiB: disk,
+		Request: request, Template: "atoll-probe", Image: s.c.ProbeImage, CPU: 1, MemoryMiB: probeMemory, DiskMiB: disk,
 		Egress: &e, Expires: time.Now().Add(5 * time.Minute),
 	})
 	if err != nil {
@@ -259,9 +281,11 @@ var openAddress = regexp.MustCompile(`\(\[?([0-9a-fA-F.:]+?)\]?:80\) open`)
 
 // probeNetwork starts a sandbox for each kind of policy and tries, from each,
 // what none may reach: the internal networks, the machine and each other.
+// It also reads the limits that the first of them has.
 func (s *Service) probeNetwork(ctx context.Context, add func(group, name string, passed bool, detail string)) error {
 	type probe struct {
 		name, id, address, gateway string
+		names                      []netip.Addr
 		policy                     isle.Egress
 	}
 	probes := []*probe{
@@ -275,7 +299,7 @@ func (s *Service) probeNetwork(ctx context.Context, add func(group, name string,
 			return fmt.Errorf("%s: %w", p.name, err)
 		}
 		defer remove()
-		out, err := s.shell(ctx, id, `ip -4 -o addr show scope global | awk '{sub("/.*","",$4); print $4; exit}'; ip -4 route | awk '/^default/{print $3; exit}'; cat /sys/fs/cgroup/pids.max; cat /sys/fs/cgroup/memory.max`)
+		out, err := s.shell(ctx, id, `ip -4 -o addr show scope global | awk '{sub("/.*","",$4); print $4; exit}'; ip -4 route | awk '/^default/{print $3; exit}'`)
 		if err != nil {
 			return fmt.Errorf("%s: %w", p.name, err)
 		}
@@ -289,18 +313,14 @@ func (s *Service) probeNetwork(ctx context.Context, add func(group, name string,
 			}
 		}
 		p.id, p.address, p.gateway = id, f[0], f[1]
-		if p == probes[0] {
-			for i, name := range []string{"processes are limited", "memory is limited"} {
-				limit := "unknown"
-				if len(f) > 2+i {
-					limit = f[2+i]
-				}
-				_, err := strconv.ParseInt(limit, 10, 64)
-				add("limits", name, err == nil, limit)
-			}
+		if p.names, err = s.nameservers(ctx, id); err != nil {
+			return fmt.Errorf("%s: %w", p.name, err)
 		}
 	}
 	closed, public, named := probes[0], probes[1], probes[2]
+	if err := s.probeLimits(ctx, closed.id, add); err != nil {
+		return err
+	}
 	if err := s.probeAgent(ctx, closed.id, add); err != nil {
 		return err
 	}
@@ -335,6 +355,16 @@ func (s *Service) probeNetwork(ctx context.Context, add func(group, name string,
 				add("network", closed.name+" does not reach a public address", false, "no address of "+probeDomain+" to try")
 			}
 		}
+		if p != public {
+			for _, n := range p.names {
+				hint := ""
+				if !s.denies(n) {
+					hint = "add " + n.String() + " to network.hosts; sandboxes still resolve names through it"
+				}
+				add("network", p.name+" is denied its name server "+n.String(), hint == "", hint)
+				targets = append(targets[:len(targets):len(targets)], target{n.String(), "80"}, target{n.String(), "443"})
+			}
+		}
 		own := target{p.address, agentPort}
 		peers := []target{own}
 		for j, q := range probes {
@@ -353,6 +383,30 @@ func (s *Service) probeNetwork(ctx context.Context, add func(group, name string,
 		for _, t := range peers[1:] {
 			add("peers", p.name+" does not reach the sandbox at "+t.host+" port "+t.port, got[t] == "blocked", got[t])
 		}
+	}
+	return nil
+}
+
+// probeMemory is the memory of atoll's own sandboxes in MiB.
+const probeMemory = 256
+
+// probeLimits reads the limits that hold for a sandbox's processes and its
+// memory. Without one, a sandbox can bring down the machine.
+func (s *Service) probeLimits(ctx context.Context, id string, add func(group, name string, passed bool, detail string)) error {
+	for _, l := range []struct {
+		name, file string
+		most       int64
+	}{
+		{"the processes of a sandbox are limited", "pids.max", 1 << 20},
+		{"the memory of a sandbox is limited", "memory.max", probeMemory << 20},
+	} {
+		out, err := s.shell(ctx, id, "cat /sys/fs/cgroup/"+l.file)
+		if err != nil {
+			return err
+		}
+		limit := strings.TrimSpace(out)
+		n, err := strconv.ParseInt(limit, 10, 64)
+		add("resources", l.name, err == nil && n > 0 && n <= l.most, limit)
 	}
 	return nil
 }
@@ -385,22 +439,30 @@ func sample(p netip.Prefix) netip.Addr {
 	return a
 }
 
-// probeDisk writes more than a sandbox's disk limit.
+// probeDisk writes more than a sandbox's disk limit: to the container's own
+// layer, to the volume in which OpenSandbox hands it the agent, and to a file
+// that Docker mounts into it. A limit on the first alone stops nobody.
 func (s *Service) probeDisk(ctx context.Context, add func(group, name string, passed bool, detail string)) {
-	const name = "a disk limit of 64 MiB holds"
-	id, remove, err := s.scratch(ctx, 64, isle.Egress{Deny: s.denied})
+	const limit = 64
+	name := func(place string) string { return fmt.Sprintf("a disk limit of %d MiB holds for %s", limit, place) }
+	id, remove, err := s.scratch(ctx, limit, isle.Egress{Deny: s.denied})
 	if err != nil {
-		add("disk", name, false, "no sandbox with a disk limit: "+err.Error())
+		add("disk", name("/"), false, "no sandbox with a disk limit: "+err.Error())
 		return
 	}
 	defer remove()
-	out, err := s.shell(ctx, id, "dd if=/dev/zero of=/atoll-probe bs=1M count=96 >/dev/null 2>&1; wc -c </atoll-probe")
-	size, bad := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-	if err != nil || bad != nil {
-		add("disk", name, false, fmt.Sprintf("no result: %q %v", out, err))
-		return
+	for _, f := range []struct{ place, file string }{
+		{"/", "/atoll-probe"}, {"/opt/opensandbox", "/opt/opensandbox/atoll-probe"}, {"/etc/hostname", "/etc/hostname"},
+	} {
+		// What it could write is freed again, but for the time in between.
+		out, err := s.shell(ctx, id, fmt.Sprintf("dd if=/dev/zero of=%[1]s bs=1M count=%[2]d >/dev/null 2>&1; if [ -e %[1]s ]; then wc -c <%[1]s; else echo 0; fi; { : >%[1]s; } 2>/dev/null", f.file, limit*3/2))
+		size, bad := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+		if err != nil || bad != nil {
+			add("disk", name(f.place), false, fmt.Sprintf("no result: %q %v", out, err))
+			continue
+		}
+		add("disk", name(f.place), size <= limit<<20, fmt.Sprintf("wrote %d MiB", size>>20))
 	}
-	add("disk", name, size <= 64<<20, fmt.Sprintf("wrote %d MiB", size>>20))
 }
 
 // DiskJob reads the free disk space every Config.Disk.Interval.

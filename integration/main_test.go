@@ -278,7 +278,7 @@ func (w *world) start() error {
 		"ATOLL_USERS=internal", "ATOLL_ADDR=" + addr, "ATOLL_INTERNAL_ADDR=" + internal, "ATOLL_DATABASE_URL=" + atollURL,
 		"ATOLL_WARD_ORIGIN=" + w.issuer, "ATOLL_AUTH_ISSUER=" + w.issuer, "ATOLL_AUTH_APPS=" + w.apps[0] + "," + w.apps[1],
 		"ATOLL_BACKEND_ID=acceptance", "ATOLL_PROVIDER=opensandbox", "ATOLL_ORIGIN=" + w.sandboxes, "ATOLL_PROVIDER_KEY=" + w.key,
-		"ATOLL_NETWORK_HOSTS=" + w.host, "ATOLL_PROBE_IMAGE=" + image, "ATOLL_LEASES_LIMIT=3", "ATOLL_LEASES_RECONCILE=500ms",
+		"ATOLL_NETWORK_HOSTS=" + w.host, "ATOLL_NETWORK_NO_PUBLIC_ADDRESS=true", "ATOLL_DISK_SEPARATE_PARTITION=true", "ATOLL_PROBE_IMAGE=" + image, "ATOLL_LEASES_LIMIT=3", "ATOLL_LEASES_RECONCILE=500ms",
 		"ATOLL_COMMANDS_LIMIT=2", "ATOLL_COMMANDS_OUTPUT_MIB=1", "ATOLL_COMMANDS_WATCH=500ms", "ATOLL_FILES_MAX_MIB=1", "ATOLL_DISK_MIN_FREE_MIB=1024",
 	}
 	if err := w.serve(); err != nil {

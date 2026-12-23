@@ -330,7 +330,7 @@ func TestNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err, out)
 	}
-	t.Log("atoll verify:", regexp.MustCompile(`"(network|peers|disk)": (true|false)`).FindAllString(out, -1))
+	t.Log("atoll verify:", regexp.MustCompile(`"(network|peers|resources|disk)": (true|false)`).FindAllString(out, -1))
 	if err := w.publish("named", 1, `domains = ["example.com"]`); err != nil {
 		t.Fatal(err)
 	}
@@ -502,6 +502,54 @@ func TestLimits(t *testing.T) {
 		t.Errorf("of eight requests for one place, %d got it and %d were refused", got.Load(), refused.Load())
 	}
 	fine("everything")
+}
+
+// TestOperatorStops is for whoever lost access: their token may still be good,
+// and what they started runs on, until an operator ends it.
+func TestOperatorStops(t *testing.T) {
+	s, other := create(t, "alice", "shell"), create(t, "bob", "shell")
+	c, err := s.Start(t.Context(), atoll.Run{Command: "sleep 600", Timeout: 10 * time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := w.command("lease", "list", "--tenant", w.apps[0]+"/org/"+w.orgs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var leases []struct {
+		ID, Actor string
+		Commands  int `json:"running_commands"`
+	}
+	if err := json.Unmarshal([]byte(out), &leases); err != nil {
+		t.Fatal(err, out)
+	}
+	actor := ""
+	for _, l := range leases {
+		if l.ID == s.ID() && l.Commands == 1 {
+			actor = l.Actor
+		}
+	}
+	if len(leases) != 2 || !strings.Contains(actor, w.people["alice"].id) {
+		t.Fatalf("listed %s", out)
+	}
+	if out, err := w.command("lease", "stop", "--actor="+actor); err != nil || !strings.Contains(out, `"leases_ended": 1`) {
+		t.Fatal(out, err)
+	}
+	if err := await("the sandbox to end", 30*time.Second, func() error {
+		i, err := s.Info(t.Context())
+		if err == nil && (i.State != atoll.Ended || i.EndReason != "operator") {
+			err = fmt.Errorf("%+v", i)
+		}
+		return err
+	}); err != nil {
+		t.Error(err)
+	}
+	if r, err := c.Result(t.Context()); err != nil || !r.Done() {
+		t.Errorf("its command: %+v, %v", r, err)
+	}
+	if i, err := other.Info(t.Context()); err != nil || i.State != atoll.Running {
+		t.Errorf("somebody else's: %+v, %v", i, err)
+	}
 }
 
 // TestCrashes is check 8: atoll is killed at any moment of a creation, and of

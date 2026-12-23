@@ -21,11 +21,11 @@ func TestLoadKeepsTheEnvironmentNamesAndDefaults(t *testing.T) {
 		"ATOLL_DATABASE_URL":  "postgres://atoll:hunter2@db/atoll",
 		"ATOLL_WARD_ORIGIN":   "https://ward.example",
 		"ATOLL_PROVIDER":      "opensandbox",
-		"ATOLL_ORIGIN":        "https://sandbox.example",
+		"ATOLL_ORIGIN":        "http://127.0.0.1:8080",
 		"ATOLL_PROVIDER_KEY":  "sandbox-token",
 		"ATOLL_BACKEND_ID":    "eu",
 		"ATOLL_USERS":         "internal",
-		"ATOLL_NETWORK_HOSTS": "203.0.113.7,2001:db8::/64",
+		"ATOLL_NETWORK_HOSTS": "11.0.0.7,2a01:db8::/64",
 	})
 	cfg, err := Load(nil, lookup, io.Discard)
 	if err != nil {
@@ -37,7 +37,7 @@ func TestLoadKeepsTheEnvironmentNamesAndDefaults(t *testing.T) {
 	}
 	want := atoll.Limits{Leases: 5, CPU: 8, MemoryMiB: 16384, TotalLeases: 20, TotalCPU: 16, TotalMemoryMiB: 32768, Commands: 4, FileBytes: 512 << 20, OutputBytes: 64 << 20}
 	if cfg.Addr != "127.0.0.1:9148" || cfg.Leases.Reconcile != 2*time.Second || cfg.Isolation != "container" || c.Limits != want ||
-		c.Disk != (atoll.Disk{Interval: 5 * time.Minute, MinFreeMiB: 10240}) || fmt.Sprint(c.Hosts) != "[203.0.113.7/32 2001:db8::/64]" {
+		!c.Local || c.NoPublicAddress || c.Disk != (atoll.Disk{Interval: 5 * time.Minute, MinFreeMiB: 10240}) || fmt.Sprint(c.Hosts) != "[11.0.0.7/32 2a01:db8::/64]" {
 		t.Fatalf("unexpected defaults %+v", cfg)
 	}
 	if _, err := cfg.provider(); err != nil {
@@ -99,7 +99,7 @@ func TestLoadReachesWardByName(t *testing.T) {
 		"ATOLL_DATABASE_URL": "postgres://db/atoll",
 		"ATOLL_WARD_ORIGIN":  "disc:///ward-http",
 		"ATOLL_PROVIDER":     "opensandbox",
-		"ATOLL_ORIGIN":       "https://sandbox.example",
+		"ATOLL_ORIGIN":       "http://127.0.0.1:8080",
 		"ATOLL_BACKEND_ID":   "eu",
 	}
 	if _, err := Load(nil, env(vars), io.Discard); err == nil || !strings.Contains(err.Error(), "discovery.enabled") {
@@ -113,5 +113,50 @@ func TestLoadReachesWardByName(t *testing.T) {
 	vars["ATOLL_IDENTITY_ENABLED"] = "true"
 	if _, err := Load(nil, env(vars), io.Discard); err == nil || !strings.Contains(err.Error(), "identity.cert_file") {
 		t.Fatalf("identity without files: %v", err)
+	}
+}
+
+// TestLoadRejectsUnsafeSettings: what would leave the machine, the sandboxes
+// or tokens open needs a setting that says so.
+func TestLoadRejectsUnsafeSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  map[string]string
+		want string // in the error, or none
+	}{
+		{"loopback", nil, ""},
+		{"IPv6 loopback", map[string]string{"ADDR": "[::1]:9148"}, ""},
+		{"localhost", map[string]string{"ADDR": "localhost:9148", "ORIGIN": "http://localhost:8080"}, ""},
+		{"an address of examples", map[string]string{"NETWORK_HOSTS": "203.0.113.10"}, "address of examples"},
+		{"one among others", map[string]string{"NETWORK_HOSTS": "11.0.0.7,2001:db8::10"}, "address of examples"},
+		{"private addresses alone", map[string]string{"NETWORK_HOSTS": "192.168.1.5,fd00::1"}, "network.no_public_address"},
+		{"private addresses, confirmed", map[string]string{"NETWORK_HOSTS": "192.168.1.5", "NETWORK_NO_PUBLIC_ADDRESS": "true"}, ""},
+		{"a remote origin", map[string]string{"ORIGIN": "https://sandbox.example"}, "allow_remote_origin"},
+		{"a private origin", map[string]string{"ORIGIN": "https://10.0.0.5:8080"}, "allow_remote_origin"},
+		{"a remote origin, confirmed", map[string]string{"ORIGIN": "https://sandbox.example", "ALLOW_REMOTE_ORIGIN": "true"}, ""},
+		{"every address", map[string]string{"ADDR": ":9148"}, "behind_tls_proxy"},
+		{"every IPv4 address", map[string]string{"ADDR": "0.0.0.0:9148"}, "behind_tls_proxy"},
+		{"a private address", map[string]string{"ADDR": "10.0.0.5:9148"}, "behind_tls_proxy"},
+		{"a name", map[string]string{"ADDR": "atoll.internal:9148"}, "behind_tls_proxy"},
+		{"every address behind a proxy", map[string]string{"ADDR": ":9148", "BEHIND_TLS_PROXY": "true"}, ""},
+		{"every address with an identity", map[string]string{"ADDR": ":9148", "IDENTITY_ENABLED": "true", "IDENTITY_CERT_FILE": "c", "IDENTITY_KEY_FILE": "k", "IDENTITY_CA_FILE": "a"}, ""},
+	} {
+		vars := map[string]string{
+			"ATOLL_DATABASE_URL": "postgres://db/atoll", "ATOLL_PROVIDER": "opensandbox", "ATOLL_ORIGIN": "http://127.0.0.1:8080", "ATOLL_PROVIDER_KEY": "k", "ATOLL_BACKEND_ID": "eu",
+			"ATOLL_NETWORK_HOSTS": "11.0.0.7",
+		}
+		for k, v := range tc.set {
+			vars["ATOLL_"+k] = v
+		}
+		cfg, err := Load(nil, env(vars), io.Discard)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if err != nil {
+			continue
+		}
+		if c, err := cfg.controller(); err != nil || c.Local != !cfg.AllowRemoteOrigin {
+			t.Errorf("%s: local %v, %v", tc.name, c.Local, err)
+		}
 	}
 }

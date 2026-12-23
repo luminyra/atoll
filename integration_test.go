@@ -49,8 +49,13 @@ func open(t *testing.T, db *cask.DB, c Config) *Service {
 // attest records that a backend's sandboxes are contained.
 func attest(t *testing.T, s *Service, version string, network, peers bool) {
 	t.Helper()
-	if _, err := s.db.Pool().Exec(`INSERT INTO verifications(id,backend,backend_version,denied_hash,network,peers,disk,checks,operator) VALUES($1,$2,$3,$4,$5,$6,false,'[]','test')`,
-		uuid.NewV7().String(), s.backend, version, s.deniedHash, network, peers); err != nil {
+	attestAll(t, s, version, network, peers, true, true)
+}
+
+func attestAll(t *testing.T, s *Service, version string, network, peers, resources, disk bool) {
+	t.Helper()
+	if _, err := s.db.Pool().Exec(`INSERT INTO verifications(id,backend,backend_version,denied_hash,network,peers,resources,disk,checks,operator) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'[]','test')`,
+		uuid.NewV7().String(), s.backend, version, s.deniedHash, network, peers, resources, disk); err != nil {
 		t.Fatal(err)
 	}
 	s.version.Lock()
@@ -155,7 +160,7 @@ func TestTenantsApart(t *testing.T) {
 			}
 		}
 	}
-	if tried != 12*6 {
+	if tried != 13*6 {
 		t.Errorf("tried %d requests", tried)
 	}
 	for _, token := range []string{"bob", "agent", "carol", "dave", "mallory", "moved"} {
@@ -260,6 +265,15 @@ func TestAdmission(t *testing.T) {
 	refused("peers reach each other", "unverified")
 	attest(t, s, "1", false, true)
 	refused("the network is open", "unverified")
+	attestAll(t, s, "1", true, true, false, true)
+	refused("processes or memory are not limited", "unverified")
+	attestAll(t, s, "1", true, true, true, false)
+	refused("a sandbox can fill the machine's disk", "unverified")
+	s.c.Disk.Separate = true
+	if err := s.Admits(ctx); err != nil {
+		t.Errorf("a partition of its own: %v", err)
+	}
+	s.c.Disk.Separate = false
 	attest(t, s, "0", true, true)
 	refused("another version was verified", "unverified")
 	attest(t, s, "1", true, true)
@@ -288,7 +302,7 @@ func TestAdmission(t *testing.T) {
 	sweep(t, s)
 	state(t, s, "alice", l.ID, "running")
 	// Another list of denied hosts is another policy.
-	c.Identity, c.BackendID, c.Hosts = cast(), "demo", []netip.Prefix{netip.MustParsePrefix("192.0.2.2/32")}
+	c.Identity, c.BackendID, c.Hosts = cast(), "demo", []netip.Prefix{netip.MustParsePrefix("11.0.0.2/32")}
 	if s, err = New(ctx, s.db, c); err != nil {
 		t.Fatal(err)
 	}
@@ -1111,6 +1125,119 @@ func TestFileLimit(t *testing.T) {
 	}
 	if w := answer(s, request("GET /v1/leases/{id}/files", "alice", l.ID, "")); w.Code != 404 {
 		t.Error("a missing file", w.Code)
+	}
+}
+
+// TestStopLeases is for whoever lost access: an operator lists what they
+// have and ends it, and nothing else.
+func TestStopLeases(t *testing.T) {
+	ctx := t.Context()
+	p := newFake()
+	s := ready(t, p, Config{})
+	one, two := begin(t, s, "alice", "one"), begin(t, s, "alice", "two")
+	bob, mallory := begin(t, s, "bob", "one"), begin(t, s, "mallory", "one")
+	launch(t, s, "alice", one.ID, "k")
+
+	list := func(f LeaseFilter) (ids []string) {
+		t.Helper()
+		all, err := s.Leases(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range all {
+			ids = append(ids, l.ID)
+		}
+		return ids
+	}
+	if got := list(LeaseFilter{}); !slices.Equal(got, []string{one.ID, two.ID, bob.ID, mallory.ID}) {
+		t.Errorf("all: %v", got)
+	}
+	if got := list(LeaseFilter{Tenant: "app/org/org"}); !slices.Equal(got, []string{one.ID, two.ID, bob.ID}) {
+		t.Errorf("of a tenant: %v", got)
+	}
+	if got := list(LeaseFilter{Actor: "alice", Tenant: "app2/org/org"}); !slices.Equal(got, []string{mallory.ID}) {
+		t.Errorf("of an actor in a tenant: %v", got)
+	}
+	if got := list(LeaseFilter{Actor: "' OR 1=1 --"}); got != nil {
+		t.Errorf("of nobody: %v", got)
+	}
+	l, err := s.Leases(ctx, LeaseFilter{ID: one.ID})
+	if err != nil || len(l) != 1 || l[0].Actor != "alice" || l[0].Tenant != "app/org/org" || l[0].State != "running" || l[0].Sandbox != "s1" || l[0].Commands != 1 {
+		t.Errorf("one: %+v, %v", l, err)
+	}
+
+	for _, f := range []LeaseFilter{{}, {ID: "x"}, {ID: strings.ToUpper(one.ID)}} {
+		if n, err := s.StopLeases(ctx, "op", f); !errors.Is(err, isle.ErrInvalid) || n != 0 {
+			t.Errorf("%+v: %d, %v", f, n, err)
+		}
+	}
+	for _, f := range []LeaseFilter{{ID: someLease}, {ID: bob.ID, Actor: "alice"}} {
+		if n, err := s.StopLeases(ctx, "op", f); !errors.Is(err, isle.ErrMissing) || n != 0 {
+			t.Errorf("%+v: %d, %v", f, n, err)
+		}
+	}
+	if n, err := s.StopLeases(ctx, "op", LeaseFilter{ID: two.ID}); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if n, err := s.StopLeases(ctx, "op", LeaseFilter{ID: two.ID}); err != nil || n != 0 {
+		t.Errorf("one that ends already: %d, %v", n, err)
+	}
+	if n, err := s.StopLeases(ctx, "op", LeaseFilter{Actor: "alice", Tenant: "app/org/org"}); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if _, err := s.Start(ctx, "alice", one.ID, "late", Run{Command: "true"}); !errors.Is(err, ErrStale) {
+		t.Errorf("a command in a stopped sandbox: %v", err)
+	}
+	sweep(t, s)
+	sweep(t, s)
+	for _, id := range []string{one.ID, two.ID} {
+		if l := state(t, s, "alice", id, "ended"); l.EndReason != "operator" {
+			t.Errorf("%+v", l)
+		}
+	}
+	if got := list(LeaseFilter{}); !slices.Equal(got, []string{bob.ID, mallory.ID}) || len(p.sandboxes) != 2 {
+		t.Errorf("left: %v, %d sandboxes", got, len(p.sandboxes))
+	}
+	state(t, s, "bob", bob.ID, "running")
+	state(t, s, "mallory", mallory.ID, "running")
+	recorded, err := s.db.List[string](ctx, "SELECT resource_id FROM wake_events WHERE action='lease.stop' AND actor_id='op' ORDER BY seq")
+	if err != nil || !slices.Equal(recorded, []string{two.ID, one.ID}) {
+		t.Errorf("recorded %v, %v", recorded, err)
+	}
+	if n, err := s.StopLeases(ctx, "op", LeaseFilter{Tenant: "app/org/org"}); err != nil || n != 1 {
+		t.Errorf("a tenant: %d, %v", n, err)
+	}
+}
+
+// TestRealPath asks where paths lead, for the owner of the sandbox alone, and
+// takes no answer for a path that is none.
+func TestRealPath(t *testing.T) {
+	ctx := t.Context()
+	p := newFake()
+	s := ready(t, p, Config{})
+	l := begin(t, s, "alice", "one")
+	p.change(func() {
+		p.sandboxes["s1"].links = map[string]string{"/work/notes": "/work/.env", "/work/gone": "", "/work/odd": "../x", "/work/empty": " "}
+	})
+	for path, want := range map[string]string{"/work/a": "/work/a", "/work/notes": "/work/.env"} {
+		if got, err := s.RealPath(ctx, "alice", l.ID, path); err != nil || got != want {
+			t.Errorf("%s: %q, %v", path, got, err)
+		}
+	}
+	for path, want := range map[string]error{"/work/gone": isle.ErrMissing, "/work/odd": isle.ErrInvalid, "/work/empty": isle.ErrInvalid, "a": isle.ErrInvalid, "/a/../b": isle.ErrInvalid} {
+		if got, err := s.RealPath(ctx, "alice", l.ID, path); !errors.Is(err, want) || got != "" {
+			t.Errorf("%s: %q, %v", path, got, err)
+		}
+	}
+	p.change(func() { p.agentErr = isle.ErrTooLarge })
+	if w := answer(s, request("GET /v1/leases/{id}/files/list", "alice", l.ID, "")); w.Code != 400 || !strings.Contains(w.Body.String(), "too much to list") {
+		t.Errorf("a huge directory: %d %s", w.Code, w.Body)
+	}
+	if _, err := s.RealPath(ctx, "bob", l.ID, "/work/a"); !errors.Is(err, ErrDenied) {
+		t.Errorf("somebody else: %v", err)
+	}
+	if w := answer(s, request("GET /v1/leases/{id}/files/real", "alice", l.ID, "")); w.Code != 200 || w.Body.String() != "{\"path\":\"/work/a\"}\n" {
+		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
 
