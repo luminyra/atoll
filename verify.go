@@ -97,6 +97,13 @@ func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, err
 		return n > 0
 	}
 	v.Network, v.Peers, v.Disk = passed("network"), passed("peers"), passed("disk")
+	if v.Network && s.c.Disk.Interval > 0 {
+		// So that leases are admitted from now on, and not from the next
+		// reading of DiskJob.
+		if err := s.ReadDisk(ctx); err != nil {
+			slog.WarnContext(ctx, "atoll could not read the free disk space", slog.Any("error", err))
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return v, err
 	}
@@ -145,8 +152,14 @@ func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress) (id stri
 		return "", remove, err
 	}
 	id = x.ID
+	// Pulling the image may take a while; a policy is in force at once, or
+	// the backend does not enforce it.
+	running := false
 	for deadline := time.Now().Add(2 * time.Minute); ; {
 		if x.State == isle.StateRunning {
+			if !running {
+				running, deadline = true, time.Now().Add(15*time.Second)
+			}
 			if err = p.CheckEgress(ctx, id, e); err == nil {
 				return id, remove, nil
 			}

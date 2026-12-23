@@ -2,7 +2,10 @@ GO ?= go
 export GOWORK := off
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check tidy vet fix test check vuln integration
+# acceptance is built, and run by hand: it needs a Ward and an OpenSandbox.
+MODULES := . sdk tools integration
+
+.PHONY: help fmt fmt-check tidy vet fix test check vuln integration acceptance
 
 help: ## List targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -14,19 +17,22 @@ fmt-check: ## Check formatting
 	@test -z "$$(gofmt -l .)"
 
 tidy: ## Verify module metadata against the published dependencies
-	$(GO) mod tidy -diff
+	@for d in $(MODULES); do (cd $$d && $(GO) mod tidy -diff) || exit 1; done
 
 vet: ## Run static analysis
-	$(GO) vet ./...
+	@for d in $(MODULES); do (cd $$d && $(GO) vet -tags=integration ./...) || exit 1; done
 
 fix: ## Fail if go fix would change a file (the CI gate)
-	@out=$$($(GO) fix -diff ./...); if [ -n "$$out" ]; then printf '%s\n' "$$out"; exit 1; fi
+	@for d in $(MODULES); do out=$$(cd $$d && $(GO) fix -tags=integration -diff ./...); if [ -n "$$out" ]; then printf '%s\n' "$$out"; exit 1; fi; done
 
 test: ## Run randomized race tests
-	$(GO) test -race -shuffle=on -count=1 ./...
+	@for d in . sdk tools; do (cd $$d && $(GO) test -race -shuffle=on -count=1 ./...) || exit 1; done
 
 integration: ## Run the PostgreSQL integration tests in Docker
 	sh integration.sh
+
+acceptance: ## Run the acceptance tests against a real OpenSandbox and Ward
+	sh integration/run.sh -v
 
 vuln: ## Scan for reachable vulnerabilities
 	govulncheck ./...

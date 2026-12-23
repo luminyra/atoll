@@ -238,7 +238,7 @@ func TestAdmission(t *testing.T) {
 	ctx := t.Context()
 	var reasons []string
 	p := newFake()
-	c := Config{Provider: p, Disk: Disk{Interval: time.Hour, MinFreeMiB: 100}, Observer: Observer{Refused: func(r string) { reasons = append(reasons, r) }}}
+	c := Config{Provider: p, Disk: Disk{Interval: time.Hour, MinFreeMiB: 100}, Refused: func(r string) { reasons = append(reasons, r) }}
 	s := open(t, database(t), c)
 	if _, err := s.Publish(ctx, "op", build); err != nil {
 		t.Fatal(err)
@@ -856,7 +856,7 @@ func TestResolveAbsent(t *testing.T) {
 				t.Fatal(rows, err)
 			}
 			if visible {
-				p.sandboxes["late"] = &fakeSandbox{Instance: isle.Instance{ID: "late", Request: l.ID, State: "running"}}
+				p.sandboxes["late"] = &fakeSandbox{ID: "late", Request: l.ID, State: "running"}
 			}
 			err = op.ResolveAbsent(ctx, l.ID, ReviewThreshold, "operator", "case-1")
 			if visible {

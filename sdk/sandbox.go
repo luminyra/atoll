@@ -1,0 +1,217 @@
+package atoll
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+)
+
+// Template is a template that the caller may use, in its current version.
+type Template struct {
+	Name              string `json:"name"`
+	Version           int    `json:"version"`
+	CPU               int    `json:"cpu"`
+	MemoryMiB         int    `json:"memory_mib"`
+	DiskMiB           int    `json:"disk_mib"`
+	DefaultTTLSeconds int64  `json:"default_ttl_seconds"`
+	MaxTTLSeconds     int64  `json:"max_ttl_seconds"`
+	// Public sandboxes reach the public Internet; others only Domains.
+	Public  bool     `json:"public"`
+	Domains []string `json:"domains"`
+}
+
+// Templates returns the templates that the caller may use.
+func (c *Client) Templates(ctx context.Context) ([]Template, error) {
+	var out struct{ Templates []Template }
+	err := c.call(ctx, http.MethodGet, "/templates", "", nil, &out, 0)
+	return out.Templates, err
+}
+
+// State is that of a sandbox.
+type State string
+
+const (
+	Queued   State = "queued"
+	Starting State = "starting"
+	Running  State = "running"
+	Stopping State = "stopping"
+	Ended    State = "ended"
+)
+
+// Info describes a sandbox.
+type Info struct {
+	ID       string `json:"id"`
+	Template string `json:"template"`
+	Version  int    `json:"version"`
+	State    State  `json:"state"`
+	// EndReason says why the sandbox ends or ended: stopped, expired,
+	// failed, refused, missing, absent, revoked or network_unenforced.
+	EndReason  string     `json:"end_reason"`
+	CPU        int        `json:"cpu"`
+	MemoryMiB  int        `json:"memory_mib"`
+	DiskMiB    int        `json:"disk_mib"`
+	CreatedAt  time.Time  `json:"created_at"`
+	StartedAt  *time.Time `json:"started_at"`
+	EndedAt    *time.Time `json:"ended_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	MaxExpires time.Time  `json:"max_expires_at"`
+}
+
+// Order asks for a sandbox.
+type Order struct {
+	Template string
+	// TTL is how long the sandbox lives; zero takes the template's default.
+	TTL time.Duration
+	// Env is the environment of the sandbox. Never put secrets in it, in
+	// commands or in files: whatever runs in the sandbox can read them.
+	Env map[string]string
+	// Key makes a creation that is repeated with it, also by another
+	// process, return the first one's sandbox. Empty uses one of its own.
+	Key string
+}
+
+// Sandbox is a sandbox of the caller. It is safe for concurrent use.
+type Sandbox struct {
+	c  *Client
+	id string
+}
+
+// Create asks for a sandbox and waits until it runs. When ctx ends first,
+// or the sandbox does not come up, Create stops it.
+func (c *Client) Create(ctx context.Context, o Order) (*Sandbox, error) {
+	var info Info
+	in := struct {
+		Template   string            `json:"template"`
+		TTLSeconds int64             `json:"ttl_seconds,omitzero"`
+		Env        map[string]string `json:"env,omitzero"`
+	}{o.Template, seconds(o.TTL), o.Env}
+	if err := c.call(ctx, http.MethodPost, "/leases", keyOr(o.Key), in, &info, 0); err != nil {
+		return nil, err
+	}
+	s := c.Sandbox(info.ID)
+	if err := s.ready(ctx, info); err != nil {
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return nil, errors.Join(err, s.Stop(stop))
+	}
+	return s, nil
+}
+
+// seconds rounds up, so that a short duration does not become none.
+func seconds(d time.Duration) int64 { return int64((d + time.Second - 1) / time.Second) }
+
+func (s *Sandbox) ready(ctx context.Context, info Info) (err error) {
+	for pause := 200 * time.Millisecond; ; pause = min(pause*3/2, 2*time.Second) {
+		switch info.State {
+		case Running:
+			return nil
+		case Stopping, Ended:
+			return fmt.Errorf("atoll: the sandbox did not start: %s", info.EndReason)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+		if info, err = s.Info(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// Sandbox returns the caller's sandbox of an ID, without asking atoll.
+func (c *Client) Sandbox(id string) *Sandbox { return &Sandbox{c, id} }
+
+// Sandboxes returns the caller's latest sandboxes, ended ones too.
+func (c *Client) Sandboxes(ctx context.Context) ([]Info, error) {
+	var out struct{ Leases []Info }
+	err := c.call(ctx, http.MethodGet, "/leases", "", nil, &out, 0)
+	return out.Leases, err
+}
+
+// ID returns the sandbox's ID.
+func (s *Sandbox) ID() string { return s.id }
+
+func (s *Sandbox) path(rest string) string { return "/leases/" + url.PathEscape(s.id) + rest }
+
+// Info returns the sandbox as it is now.
+func (s *Sandbox) Info(ctx context.Context) (Info, error) {
+	var out Info
+	err := s.c.call(ctx, http.MethodGet, s.path(""), "", nil, &out, 0)
+	return out, err
+}
+
+// Extend lets the sandbox live for ttl from now, up to its MaxExpires.
+func (s *Sandbox) Extend(ctx context.Context, ttl time.Duration) (Info, error) {
+	var out Info
+	err := s.c.call(ctx, http.MethodPost, s.path("/extend"), "", map[string]int64{"ttl_seconds": seconds(ttl)}, &out, 0)
+	return out, err
+}
+
+// Stop ends the sandbox with everything in it. It returns before the sandbox
+// is gone.
+func (s *Sandbox) Stop(ctx context.Context) error {
+	return s.c.call(ctx, http.MethodDelete, s.path(""), "", nil, nil, 0)
+}
+
+// File is a file or directory of a sandbox.
+type File struct {
+	Path       string    `json:"path"`
+	Dir        bool      `json:"dir"`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modified_at"`
+}
+
+func (s *Sandbox) file(path string) string { return s.path("/files?path=" + url.QueryEscape(path)) }
+
+// Upload writes a file, given by its absolute path, replacing it and making
+// its directories. It is not repeated when atoll does not answer, and may
+// then leave a part of the file.
+func (s *Sandbox) Upload(ctx context.Context, path string, r io.Reader) error {
+	length := int64(-1)
+	switch v := r.(type) {
+	case interface{ Len() int }:
+		length = int64(v.Len())
+	case *os.File:
+		if i, err := v.Stat(); err == nil && i.Mode().IsRegular() {
+			if at, err := v.Seek(0, io.SeekCurrent); err == nil && at <= i.Size() {
+				length = i.Size() - at
+			}
+		}
+	}
+	if length == 0 {
+		r = http.NoBody
+	}
+	res, err := s.c.send(ctx, http.MethodPut, s.file(path), "", "application/octet-stream", r, length)
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
+}
+
+// Download returns the content of a file, which the caller closes. Reading
+// fails when the file does not come whole.
+func (s *Sandbox) Download(ctx context.Context, path string) (io.ReadCloser, error) {
+	res, err := s.c.send(ctx, http.MethodGet, s.file(path), "", "", nil, -1)
+	if err != nil {
+		return nil, err
+	}
+	return res.Body, nil
+}
+
+// Remove deletes a file.
+func (s *Sandbox) Remove(ctx context.Context, path string) error {
+	return s.c.call(ctx, http.MethodDelete, s.file(path), "", nil, nil, 0)
+}
+
+// Files returns what a directory holds, without what its directories hold.
+func (s *Sandbox) Files(ctx context.Context, dir string) ([]File, error) {
+	var out struct{ Files []File }
+	err := s.c.call(ctx, http.MethodGet, s.path("/files/list?dir="+url.QueryEscape(dir)), "", nil, &out, 0)
+	return out.Files, err
+}
