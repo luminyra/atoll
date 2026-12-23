@@ -431,13 +431,26 @@ func TestLimits(t *testing.T) {
 		}
 	}
 
-	// The server allows 256 processes.
-	out, _ := sh(t, s, "i=0; while [ $i -lt 400 ]; do sleep 5 & i=$((i+1)); done 2>&1; ps | grep -c '[s]leep 5'")
+	// The server allows 256 processes. The agent in the sandbox is one of
+	// them, and now and then dies of having no room for another thread. The
+	// sandbox then ends as failed, and nothing else does.
+	bomb, err := s.Start(t.Context(), atoll.Run{Command: "i=0; while [ $i -lt 400 ]; do sleep 5 & i=$((i+1)); done 2>&1; ps | grep -c '[s]leep 5'", Timeout: 2 * time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(bomb.Stream(t.Context(), 0))
+	out := strings.TrimSpace(string(b))
 	var n int
-	if _, err := fmt.Sscan(strings.TrimSpace(out[strings.LastIndex(strings.TrimSpace(out), "\n")+1:]), &n); err == nil && n > 256 {
+	if _, err := fmt.Sscan(out[strings.LastIndex(out, "\n")+1:], &n); err == nil && n > 256 {
 		t.Errorf("%d processes", n)
 	}
-	t.Logf("starting 400 processes ended with %q", out[max(0, len(out)-80):])
+	t.Logf("starting 400 processes ended with %q, %v", out[max(0, len(out)-80):], err)
+	if err != nil {
+		if i, infoErr := s.Info(t.Context()); !errors.Is(err, atoll.ErrStale) || infoErr != nil || i.State != atoll.Ended || i.EndReason != "failed" {
+			t.Fatalf("the sandbox of a fork bomb: %+v %v", i, infoErr)
+		}
+		s = create(t, "alice", "shell")
+	}
 	fine("a fork bomb")
 	time.Sleep(6 * time.Second)
 

@@ -110,6 +110,7 @@ Each sandbox has a sidecar container that enforces its policy. OpenSandbox gives
 
 ### Commands
 
+- **A command that starts as many processes as `docker.pids_limit` allows can lose its own sandbox.** OpenSandbox's agent runs inside, under the same limit, and dies when it cannot start a thread. The sandbox then ends as `failed`, with its files. Other sandboxes are not affected, and OpenSandbox has no setting that keeps room for the agent.
 - atoll stores no command, environment, output or file content, only states, exit codes, times and a hash. The environment of a sandbox is stored until the sandbox starts.
 - **The rest of the system keeps some of it.** atoll turns off the log of OpenSandbox's agent, which would put every command line into Docker's log of the sandbox. OpenSandbox's own access log still has the path of every file that is read or written. If the machine collects logs, leave out that log and the containers `sandbox-*`.
 - Environment variables, commands and files are **no place for secrets**: everything in the sandbox reads them, and so does whoever runs OpenSandbox.
