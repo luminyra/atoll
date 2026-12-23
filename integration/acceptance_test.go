@@ -522,7 +522,7 @@ func TestCrashes(t *testing.T) {
 	}
 	states, lost := map[atoll.CommandState]int{}, 0
 	for i := range 5 {
-		key := fmt.Sprint("crash-", i)
+		key := fmt.Sprint("crash-", time.Now().UnixNano())
 		done := make(chan struct{})
 		go func() { defer close(done); crash(1500 * time.Millisecond) }()
 		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
