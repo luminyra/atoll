@@ -59,6 +59,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 
 - The configuration that atoll logs as it starts hides `ward.events.nats.url`, which it showed with its password, and the user, password and query of any other address. An error about the configuration no longer quotes a value that is malformed or lacks its quotation marks, which may be a secret.
 - **Breaking:** `telemetry.otlp_endpoint` must be `host:port` or a gRPC target such as `dns:///collector:4317`; one with `http://`, `https://` or a password is refused at the start, without quoting it. A `ward.events.nats.url` needs a scheme or a port, as in `nats://nats` or `nats:4222`: a password in its place was looked up as the name of a server, and the log told it.
+- `atoll check` finds a malformed `ward.events.nats.url`, such as a host name alone, and so does the start, before it connects to anything. Until now only the attempt to connect did.
 
 ## [0.9.0] - 2026-12-23
 

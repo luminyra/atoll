@@ -153,7 +153,7 @@ func (c Config) validateWard() error {
 	e, h := c.Ward.Events, c.Ward.Webhook
 	return veto.All(
 		veto.When(e.Enabled, veto.All(
-			veto.Field("ward.events.nats.url", e.NATS.URL, veto.Required),
+			veto.Field("ward.events.nats.url", e.NATS.URL, veto.Required, dovenats.CheckURL),
 			veto.Field("ward.events.stream", e.Stream, veto.Required),
 			veto.Field("ward.events.subject_prefix", e.SubjectPrefix, func(s string) error {
 				if s == "" || strings.ContainsAny(s, " *>") {

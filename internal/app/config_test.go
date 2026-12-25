@@ -200,6 +200,7 @@ func TestLoadRejectsUnsafeSettings(t *testing.T) {
 		{"previews behind a proxy", map[string]string{"PREVIEW_URL": "https://*.preview.example", "PREVIEW_ADDR": ":9150", "BEHIND_TLS_PROXY": "true"}, ""},
 		{"previews of a remote origin", map[string]string{"PREVIEW_URL": "https://*.preview.example", "ORIGIN": "https://sandbox.example", "ALLOW_REMOTE_ORIGIN": "true"}, "needs an origin on loopback"},
 		{"events without NATS", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": ""}, "ward.events.nats.url"},
+		{"events of a host", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": "nats"}, "ward.events.nats.url"},
 		{"events", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": "nats://127.0.0.1"}, ""},
 		{"events of a pattern", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": "nats://127.0.0.1", "WARD_EVENTS_SUBJECT_PREFIX": "ward.*"}, "ward.events.subject_prefix"},
 		{"a group with a dot", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": "nats://127.0.0.1", "WARD_EVENTS_GROUP": "a.b"}, "ward.events.group"},
