@@ -19,6 +19,10 @@ probe_image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7ab
 # whose platform identity must be on, or its public rate limit holds atoll up.
 ward_origin = "https://ward.example.com"
 
+# The values of the credentials that templates name, in a file that only atoll
+# and the operators read. README.md says what for.
+# credentials_file = "/etc/atoll/credentials.toml"
+
 [auth]
 issuer = "https://ward.example.com"
 apps = ["01a2a2b4-0000-7000-8000-000000000000"] # the Ward apps whose users and machines may call

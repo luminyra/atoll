@@ -91,6 +91,27 @@ Each preview has a name of its own. The link sets a cookie for that name only, a
 
 **Whoever has a link gets in**, without signing in to Ward, until it expires, a day at most, is closed, or the sandbox ends. It also stays open when its maker loses access: end their sandboxes, as [below](#access). **A preview is a way out for data**, whatever the template's network: the page runs in the visitor's browser and can send what the sandbox knows anywhere. Nothing is logged of the visits.
 
+### Credentials
+
+A template can have atoll sign in to a site for its sandboxes, such as to fetch a private repository or package. The sidecar adds a header to the requests that the template names, once they left the sandbox. [template.toml](template.toml) has a sample. The values are in `[credentials]` of atoll's configuration, or better in a file of their own, which only atoll and the operators read:
+
+```toml
+# credentials_file = "/etc/atoll/credentials.toml"
+github-read = "x-access-token:github_pat_…"
+github-read-pack = "x-access-token:github_pat_…"
+```
+
+Restart atoll after a change, then publish the template; the operators' commands read the same configuration. Running sandboxes keep the values they started with: to withdraw one, revoke it at its issuer.
+
+- **Nothing in the sandbox reads a value**, and atoll stores and logs none. Whoever may use Docker can get at it, as it is in the memory of the sidecar.
+- **Whoever may use the template can use the credential**, for all that its methods and paths allow. Take an account of its own with as few rights as will do, name the narrowest paths, and give the template to nobody else.
+- A site that repeats what it was sent gives the value to the sandbox. Name no such path.
+- It works for HTTPS on port 443 only, not for Git over SSH. A template with credentials needs `domains`, and cannot be `public`.
+- The sandbox trusts a certificate of its sidecar's, with which the sidecar reads the requests to these hosts. Python, Node, Git, curl and what uses the list of the system know it; Java and programs with a list of their own may refuse the connection.
+- Such a sandbox takes a second or two more to start, and its sidecar about 60 MiB of memory.
+
+**`atoll verify` tries to steal a credential**, by naming one host to the sidecar and another in the request. OpenSandbox's sidecar falls for it unless an experimental setting is on, which atoll turns on. Until `credentials` is true, templates with credentials are answered with 503; others are not affected.
+
 ## 5. Before going live
 
 None of this has been done for you: the tests ran on a Mac. Do it on the Linux machine that will serve, with its final configuration.
@@ -104,6 +125,7 @@ None of this has been done for you: the tests ran on a Mac. Do it on the Linux m
 - [ ] Check that nobody but atoll and the operators is in the group `docker`, and that nobody else can log in.
 - [ ] Turn on the platform identity between atoll and Ward, and create a sandbox through it. This has not been tested together.
 - [ ] If you serve previews: open one through the proxy from another machine, with a page that uses a WebSocket. Check that a second browser without the link gets a 401, and that port 9150 does not answer from outside. The proxy has not been tested.
+- [ ] If templates have credentials: `credentials` must be true in the output of `atoll verify`. Fetch what they are for in a sandbox, and check that it cannot be changed, such as with `git push`.
 - [ ] Check the firewall rules above, if you use them. They have not been tested.
 
 Later, after a change of the probe image, run `atoll verify` again by hand. atoll does not notice such a change.
@@ -125,7 +147,7 @@ Each sandbox has a sidecar container that enforces its policy. It takes about 6 
 - **A command that starts as many processes as `docker.pids` allows can lose its own sandbox.** OpenSandbox's agent runs inside, under the same limit, and dies when it cannot start a thread. The sandbox then ends as `failed`, with its files. Other sandboxes are not affected.
 - atoll stores no command, environment, output or file content, only states, exit codes, times and a hash. The environment of a sandbox is stored until the sandbox starts.
 - **The rest of the system keeps some of it.** atoll turns off the log of the agent, which would have every command line. The sidecar's log in Docker, 1 MiB at most, has the names that a sandbox looked up. If the machine collects logs, leave out the containers `isle-*`.
-- Environment variables, commands and files are **no place for secrets**: everything in the sandbox reads them, and so does whoever may use Docker.
+- Environment variables, commands and files are **no place for secrets**, which [credentials](#credentials) are for: everything in the sandbox reads them, and so does whoever may use Docker.
 - Canceling, and the timeout, end a command's process group. A process that leaves it, as `setsid` does, runs on until the sandbox ends.
 - The output lies in the sandbox. A command found over `commands.output_mib` is canceled, at most `commands.watch` later; until then it may have written more.
 

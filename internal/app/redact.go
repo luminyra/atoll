@@ -23,6 +23,9 @@ func redact(msg string, err error, cfg Config) error {
 			}
 		}
 	}
+	for _, v := range cfg.Credentials {
+		secrets = append(secrets, v)
+	}
 	for _, s := range secrets {
 		if s != "" {
 			cause = strings.ReplaceAll(cause, s, "[redacted]")

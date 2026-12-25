@@ -144,6 +144,12 @@ func (h apply) Handle(ctx context.Context, in applyLease) (Lease, error) {
 		if err != nil {
 			return err
 		}
+		if err := s.admitsCredentials(ctx, v.Credentials.V); err != nil {
+			if errors.Is(err, ErrClosed) {
+				reason = "unverified"
+			}
+			return err
+		}
 		ttl := in.TTLSeconds
 		if ttl == 0 {
 			ttl = v.DefaultTTL

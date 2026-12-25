@@ -17,8 +17,8 @@ require (
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/hail v0.10.0
 	github.com/luminyra/ioc v0.4.1
-	github.com/luminyra/isle v0.5.1-0.20261225175956-b750d0c2b6c5
-	github.com/luminyra/isle/opensandbox v0.3.1-0.20261225175956-b750d0c2b6c5
+	github.com/luminyra/isle v0.5.1-0.20261225181318-2cb6a7f7ebaa
+	github.com/luminyra/isle/opensandbox v0.3.1-0.20261225181318-2cb6a7f7ebaa
 	github.com/luminyra/obs/otelcask v0.1.5
 	github.com/luminyra/obs/otelresil v0.3.1
 	github.com/luminyra/obs/oteltick v0.1.2

@@ -24,3 +24,21 @@ domains = ["pypi.org", "files.pythonhosted.org"]
 
 # Who may use it: a Ward app, or one organization of it as "APP/ORGANIZATION".
 allow = ["01a2a2b4-0000-7000-8000-000000000000"]
+
+# Adds a header to HTTPS requests for one of the domains, outside the sandbox:
+# programs in it can use the credential and cannot read it. Its value is in
+# atoll's configuration, under its name. This one fetches a private repository,
+# and cannot push to it.
+# [[credentials]]
+# name = "github-read"          # in [credentials]: "x-access-token:TOKEN"
+# host = "github.com"
+# methods = ["GET"]
+# paths = ["/OWNER/REPO.git/info/refs"]
+# scheme = "basic"              # user:password; or bearer; or nothing, for the whole header
+# header = "Authorization"      # the default
+# [[credentials]]
+# name = "github-read-pack"     # the same value again
+# host = "github.com"
+# methods = ["POST"]
+# paths = ["/OWNER/REPO.git/git-upload-pack"]
+# scheme = "basic"

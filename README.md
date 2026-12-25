@@ -14,6 +14,7 @@ Short-lived sandboxes for the people and agents of your [Ward](https://github.co
 - **Long commands.** They run in the background and outlive the caller and atoll itself. Read the output from any position, wait, or cancel a command with its children.
 - **Files.** Upload, download, list and remove, up to 512 MiB each.
 - **Previews.** A link opens a web page that a program in the sandbox serves, WebSockets included, for a browser and for a limited time. Templates allow them, and they are off by default.
+- **Credentials that no sandbox sees.** A template can have a password or token added to some HTTPS requests once they left the sandbox, by host, method and path: enough to fetch a private repository and not to push to it.
 - **Networks closed by default.** A template opens single domains or the public Internet; never an internal network, the machine or another sandbox. No sandbox is handed out before `atoll verify` has shown that this holds, nor before its own policy is in force.
 - **Quotas** on sandboxes, CPUs and memory, for each organization or person and for the whole machine.
 - **No leaks.** Every sandbox is a lease in PostgreSQL. A creation or a command is never repeated after a crash, and a place in the quota is free again only when the sandbox is known to be gone, or cannot be there any more.
@@ -39,7 +40,7 @@ result, err := cmd.Wait(ctx)
 
 `machine` is a `MachineTokens` of [ward/sdk](https://github.com/luminyra/ward/tree/main/sdk), which signs a machine in; a user's access token works as well.
 
-A [keel](https://github.com/luminyra/keel) agent works in the sandbox with the [tools](tools) Bash, BashOutput, KillShell, Read, Write, Edit, Glob and Grep, while it runs outside itself. They have the names and arguments of keel's own, so its permission rules hold for them:
+A [keel](https://github.com/luminyra/keel) agent works in the sandbox with the [tools](tools) Bash, BashOutput, KillShell, Read, Write, Edit, Glob, Grep and Preview, while it runs outside itself. They have the names and arguments of keel's own, so its permission rules hold for them:
 
 ```go
 import "github.com/luminyra/atoll/tools"

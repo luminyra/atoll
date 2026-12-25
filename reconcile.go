@@ -98,9 +98,16 @@ func (h reconcile) step(ctx context.Context, id string) error {
 			return err
 		}
 		policy := s.egress(v)
+		// They were there when the lease was admitted. If not now, the sandbox
+		// is refused.
+		credentials, err := s.credentials(v.Credentials.V)
+		if err != nil {
+			_, e := c.abandon.Handle(ctx, abandonLease{ID: id})
+			return errors.Join(err, e)
+		}
 		x, err = p.Create(ctx, isle.Spec{
 			Request: l.ID, Template: l.Template, Image: v.Image, CPU: l.CPU, MemoryMiB: l.MemoryMiB, DiskMiB: l.DiskMiB,
-			Env: l.Env.V, Egress: &policy, Expires: l.Expires,
+			Env: l.Env.V, Egress: &policy, Credentials: credentials, Expires: l.Expires,
 		})
 		if err != nil {
 			if errors.Is(err, isle.ErrInvalid) || errors.Is(err, isle.ErrDenied) || errors.Is(err, isle.ErrUnsupported) {

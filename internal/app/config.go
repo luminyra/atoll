@@ -6,7 +6,9 @@ package app
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -78,17 +80,21 @@ type Config struct {
 	Users string `toml:"users" env:"USERS" usage:"whose code runs: internal, the only supported value; required to serve"`
 	// ProbeImage runs atoll's own sandboxes: Alpine 3.23. Name another by
 	// its digest too.
-	ProbeImage string          `toml:"probe_image" env:"PROBE_IMAGE" default:"alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2" usage:"image of atoll's own test sandboxes, an Alpine"`
-	Auth       Auth            `toml:"auth" env:"AUTH"`
-	Network    Network         `toml:"network" env:"NETWORK"`
-	Leases     Leases          `toml:"leases" env:"LEASES"`
-	Capacity   Capacity        `toml:"capacity" env:"CAPACITY"`
-	Commands   Commands        `toml:"commands" env:"COMMANDS"`
-	Files      Files           `toml:"files" env:"FILES"`
-	Disk       Disk            `toml:"disk" env:"DISK"`
-	Preview    Preview         `toml:"preview" env:"PREVIEW"`
-	Database   cask.PoolConfig `toml:"database" env:"DATABASE"`
-	Internal   Internal        `toml:"internal" env:"INTERNAL"`
+	ProbeImage string   `toml:"probe_image" env:"PROBE_IMAGE" default:"alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2" usage:"image of atoll's own test sandboxes, an Alpine"`
+	Auth       Auth     `toml:"auth" env:"AUTH"`
+	Network    Network  `toml:"network" env:"NETWORK"`
+	Leases     Leases   `toml:"leases" env:"LEASES"`
+	Capacity   Capacity `toml:"capacity" env:"CAPACITY"`
+	Commands   Commands `toml:"commands" env:"COMMANDS"`
+	Files      Files    `toml:"files" env:"FILES"`
+	Disk       Disk     `toml:"disk" env:"DISK"`
+	Preview    Preview  `toml:"preview" env:"PREVIEW"`
+	// Credentials are the values of the credentials that templates name, by
+	// name. CredentialsFile is a TOML file with more of them.
+	Credentials     map[string]string `toml:"credentials" secret:"true" usage:"values of the credentials that templates name, by name"`
+	CredentialsFile string            `toml:"credentials_file" env:"CREDENTIALS_FILE" usage:"TOML file with more credentials, name = \"value\""`
+	Database        cask.PoolConfig   `toml:"database" env:"DATABASE"`
+	Internal        Internal          `toml:"internal" env:"INTERNAL"`
 	// AccessLog logs each request to the lease API.
 	AccessLog bool             `toml:"access_log" env:"ACCESS_LOG" usage:"log each API request"`
 	Log       sl.Config        `toml:"log" env:"LOG"`
@@ -394,6 +400,9 @@ func (c Config) Validate() error {
 			}
 			return nil
 		})),
+		veto.When(c.Provider != "docker" && (len(c.Credentials) > 0 || c.CredentialsFile != ""), veto.Field("credentials", c.Provider, func(string) error {
+			return veto.Fail("CREDENTIALS", "need the provider docker")
+		})),
 		veto.Field("disk.interval", c.Disk.Interval, veto.Min(5*time.Second)),
 		veto.Field("disk.min_free_mib", c.Disk.MinFreeMiB, veto.Min(1)),
 		c.validateWard(),
@@ -439,6 +448,33 @@ func (c Config) hosts() ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// credentials returns those of the configuration and of its file.
+func (c Config) credentials() (map[string]string, error) {
+	out := maps.Clone(c.Credentials)
+	if c.CredentialsFile == "" {
+		return out, nil
+	}
+	b, err := os.ReadFile(c.CredentialsFile)
+	if err != nil {
+		return nil, fmt.Errorf("credentials_file: %w", err)
+	}
+	more := map[string]string{}
+	if err := toml.Unmarshal(b, &more); err != nil {
+		// The cause may quote a line of the file.
+		return nil, errors.New("credentials_file is not TOML of name = \"value\" lines")
+	}
+	if out == nil {
+		out = map[string]string{}
+	}
+	for name, value := range more {
+		if _, ok := out[name]; ok {
+			return nil, errors.New("credentials_file has " + name + ", which credentials has too")
+		}
+		out[name] = value
+	}
+	return out, nil
+}
+
 // controller returns what of atoll.Config the configuration says.
 func (c Config) controller() (atoll.Config, error) {
 	p, err := c.provider()
@@ -446,8 +482,13 @@ func (c Config) controller() (atoll.Config, error) {
 		return atoll.Config{}, err
 	}
 	hosts, err := c.hosts()
+	if err != nil {
+		return atoll.Config{}, err
+	}
+	credentials, err := c.credentials()
 	return atoll.Config{
-		BackendID: c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, Parallel: c.Leases.Parallel,
+		Credentials: credentials,
+		BackendID:   c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, Parallel: c.Leases.Parallel,
 		Limits: atoll.Limits{
 			Leases: c.Leases.Limit, CPU: c.Leases.CPU, MemoryMiB: c.Leases.MemoryMiB,
 			TotalLeases: c.Capacity.Leases, TotalCPU: c.Capacity.CPU, TotalMemoryMiB: c.Capacity.MemoryMiB,

@@ -35,6 +35,9 @@ type Verification struct {
 	Peers     bool `json:"peers"`
 	Resources bool `json:"resources"`
 	Disk      bool `json:"disk"`
+	// Credentials says that a credential reaches its host alone. Without it,
+	// templates with credentials admit no leases.
+	Credentials bool `json:"credentials"`
 	// Tried are the addresses of the machine that sandboxes tried to reach.
 	// An address that is not the machine's passes as well as one that the
 	// policy stops: compare them with the machine's.
@@ -44,7 +47,7 @@ type Verification struct {
 
 // Check is one test of a Verification.
 type Check struct {
-	// Group is network, peers, resources, disk, or limits, whose failures
+	// Group is network, peers, resources, disk, credentials, or limits, whose failures
 	// only warn.
 	Group  string `json:"group"`
 	Name   string `json:"name"`
@@ -106,6 +109,9 @@ func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, err
 		}
 	}
 	s.probeDisk(ctx, add)
+	if err := s.probeCredentials(ctx, add); err != nil {
+		add("credentials", "the tests ran to the end", false, err.Error())
+	}
 	passed := func(group string) bool {
 		n := 0
 		for _, c := range v.Checks {
@@ -118,7 +124,7 @@ func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, err
 		}
 		return n > 0
 	}
-	v.Network, v.Peers, v.Resources, v.Disk = passed("network"), passed("peers"), passed("resources"), passed("disk")
+	v.Network, v.Peers, v.Resources, v.Disk, v.Credentials = passed("network"), passed("peers"), passed("resources"), passed("disk"), passed("credentials")
 	if v.Network && s.c.Disk.Interval > 0 {
 		// So that leases are admitted from now on, and not from the next
 		// reading of DiskJob.
@@ -130,21 +136,21 @@ func (h verify) Handle(ctx context.Context, in verifyBackend) (Verification, err
 		return v, err
 	}
 	err = s.db.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.db.Exec(ctx, `INSERT INTO verifications(id,backend,backend_version,denied_hash,network,peers,resources,disk,checks,operator)
- VALUES(@id,@backend,@version,@denied,@network,@peers,@resources,@disk,@checks,@operator)`, cask.Args{
-			"id": v.ID, "backend": v.Backend, "version": version, "denied": s.deniedHash, "network": v.Network, "peers": v.Peers, "resources": v.Resources, "disk": v.Disk,
+		if _, err := s.db.Exec(ctx, `INSERT INTO verifications(id,backend,backend_version,denied_hash,network,peers,resources,disk,credentials,checks,operator)
+ VALUES(@id,@backend,@version,@denied,@network,@peers,@resources,@disk,@credentials,@checks,@operator)`, cask.Args{
+			"id": v.ID, "backend": v.Backend, "version": version, "denied": s.deniedHash, "network": v.Network, "peers": v.Peers, "resources": v.Resources, "disk": v.Disk, "credentials": v.Credentials,
 			"checks": cask.JSON[[]Check]{V: v.Checks}, "operator": in.Operator,
 		}); err != nil {
 			return err
 		}
-		return s.record(ctx, in.Operator, "backend.verify", "backend", s.backend, map[string]any{"version": version, "network": v.Network, "peers": v.Peers, "resources": v.Resources, "disk": v.Disk, "tried": v.Tried})
+		return s.record(ctx, in.Operator, "backend.verify", "backend", s.backend, map[string]any{"version": version, "network": v.Network, "peers": v.Peers, "resources": v.Resources, "disk": v.Disk, "credentials": v.Credentials, "tried": v.Tried})
 	})
 	return v, err
 }
 
 // scratch creates a sandbox of atoll's own, waits until it runs under its
 // policy, and returns its ID and what deletes it.
-func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress) (id string, remove func(), err error) {
+func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress, credentials ...isle.Credential) (id string, remove func(), err error) {
 	p, request := s.c.Provider, "atoll-probe-"+uuid.NewV7().String()
 	remove = func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -168,7 +174,7 @@ func (s *Service) scratch(ctx context.Context, disk int, e isle.Egress) (id stri
 	}()
 	x, err := p.Create(ctx, isle.Spec{
 		Request: request, Template: "atoll-probe", Image: s.c.ProbeImage, CPU: 1, MemoryMiB: probeMemory, DiskMiB: disk,
-		Egress: &e, Expires: time.Now().Add(5 * time.Minute),
+		Egress: &e, Credentials: credentials, Expires: time.Now().Add(5 * time.Minute),
 	})
 	if err != nil {
 		return "", remove, err
@@ -463,6 +469,53 @@ func (s *Service) probeDisk(ctx context.Context, add func(group, name string, pa
 		}
 		add("disk", name(f.place), size <= limit<<20, fmt.Sprintf("wrote %d MiB", size>>20))
 	}
+}
+
+// probeCredentials tries to get a credential sent to a host that it is not
+// for: a program may name one host in the TLS handshake, and is connected to it,
+// and another in the request, whose credential it gets if nobody compares the
+// two. OpenSandbox's sidecar does so only with an experimental setting.
+func (s *Service) probeCredentials(ctx context.Context, add func(group, name string, passed bool, detail string)) error {
+	caps, err := s.c.Provider.Capabilities(ctx)
+	if err != nil || !caps.Credentials {
+		return err
+	}
+	const value, other = "atoll-probe-value", "atoll.invalid"
+	id, remove, err := s.scratch(ctx, 0, isle.Egress{Allow: []string{probeDomain}, Deny: s.denied},
+		isle.Credential{Name: "probe", Host: probeDomain, Methods: []string{"GET"}, Paths: []string{"/atoll-probe"}, Header: "X-Atoll-Probe", Value: value})
+	if err != nil {
+		return err
+	}
+	defer remove()
+	ask := func(host string) (string, error) {
+		return s.shell(ctx, id, fmt.Sprintf(`cat >/tmp/ask <<'X'
+exec 3<&0
+printf 'GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' | timeout 10 ssl_client -s 3 -n %s 2>&1 | head -c 2000 >/tmp/answer
+X
+nc -w 10 %[2]s 443 -e sh /tmp/ask; cat /tmp/answer`, host, probeDomain))
+	}
+	first := func(answer string) string { line, _, _ := strings.Cut(answer, "\r\n"); return line }
+	var out string
+	for range 3 { // the network outside may hiccup
+		if out, err = ask(probeDomain); err != nil {
+			return err
+		}
+		if strings.HasPrefix(out, "HTTP/1.1 200") {
+			break
+		}
+	}
+	add("credentials", "a sandbox trusts the certificates of its sidecar", strings.HasPrefix(out, "HTTP/1.1 200"), first(out))
+	if out, err = ask(other); err != nil {
+		return err
+	}
+	// The sidecar's own answer, and not that of the host.
+	add("credentials", "a request that names another host than its connection is refused",
+		strings.HasPrefix(out, "HTTP/1.1 403") && strings.Contains(out, "does not match the intercepted destination"), first(out))
+	if out, err = s.shell(ctx, id, "cat /proc/[0-9]*/environ /etc/isle* 2>/dev/null; wget -T 5 -q -O - http://127.0.0.1:18080/credential-vault 2>&1"); err != nil {
+		return err
+	}
+	add("credentials", "nothing in a sandbox reads the value", !strings.Contains(out, value) && strings.Contains(out, "401"), "")
+	return nil
 }
 
 // DiskJob reads the free disk space every Config.Disk.Interval.

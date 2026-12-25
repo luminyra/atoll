@@ -131,7 +131,10 @@ type Config struct {
 	// serves none. It must be https, or http beneath localhost. Provider must
 	// implement isle.Porter.
 	PreviewURL string
-	Limits     Limits
+	// Credentials are the values of the credentials that templates name. A
+	// sandbox keeps those it was made with. The provider must offer them.
+	Credentials map[string]string
+	Limits      Limits
 	// Disk watches the free space of the machine; its zero value does not.
 	Disk Disk
 	// Parallel is how many leases the reconciler handles at once: 8.
@@ -219,7 +222,7 @@ func New(ctx context.Context, db *cask.DB, c Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !caps.Background || !caps.Files || !caps.Extend || !caps.Egress {
+	if !caps.Background || !caps.Files || !caps.Extend || !caps.Egress || len(c.Credentials) > 0 && !caps.Credentials {
 		return nil, isle.ErrUnsupported
 	}
 	schema, err := fs.Sub(migrations, "migrations")

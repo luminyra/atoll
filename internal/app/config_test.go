@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +55,46 @@ func TestLoadKeepsTheEnvironmentNamesAndDefaults(t *testing.T) {
 		if strings.Contains(log.String(), secret) {
 			t.Fatalf("secret logged: %s", log.String())
 		}
+	}
+}
+
+func TestCredentials(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		name = filepath.Join(dir, name)
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	config := write("atoll.toml", "[credentials]\none = \"hunter1\"\n")
+	vars := map[string]string{
+		"ATOLL_DATABASE_URL": "postgres://db/atoll", "ATOLL_PROVIDER": "docker", "ATOLL_BACKEND_ID": "eu", "ATOLL_NETWORK_HOSTS": "11.0.0.7",
+		"ATOLL_CONFIG": config, "ATOLL_CREDENTIALS_FILE": write("more.toml", "two = \"hunter2\"\n"),
+	}
+	cfg, err := Load(nil, env(vars), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := cfg.controller()
+	if err != nil || c.Credentials["one"] != "hunter1" || c.Credentials["two"] != "hunter2" {
+		t.Error(len(c.Credentials), err)
+	}
+	var log bytes.Buffer
+	slog.New(slog.NewJSONHandler(&log, nil)).Info("config", slog.Any("config", Program(env(vars), io.Discard).Redact(cfg)))
+	if strings.Contains(log.String(), "hunter") {
+		t.Errorf("secret logged: %s", log.String())
+	}
+	for name, content := range map[string]string{"both": "one = \"hunter3\"\n", "no TOML": "hunter3\n"} {
+		cfg.CredentialsFile = write("bad.toml", content)
+		if _, err := cfg.controller(); err == nil || strings.Contains(err.Error(), "hunter3") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	vars["ATOLL_PROVIDER"], vars["ATOLL_ORIGIN"] = "opensandbox", "http://127.0.0.1:8080"
+	if _, err := Load(nil, env(vars), io.Discard); err == nil || !strings.Contains(err.Error(), "need the provider docker") {
+		t.Errorf("a provider without them: %v", err)
 	}
 }
 

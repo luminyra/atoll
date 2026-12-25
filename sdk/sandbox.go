@@ -25,6 +25,17 @@ type Template struct {
 	Domains []string `json:"domains"`
 	// Previews says that Sandbox.Preview works.
 	Previews bool `json:"previews"`
+	// Credentials are added to HTTPS requests of the sandbox outside of it, so
+	// that programs in it send none of their own.
+	Credentials []Credential `json:"credentials"`
+}
+
+// Credential says which requests of a sandbox atoll adds a header to.
+type Credential struct {
+	Name    string   `json:"name"`
+	Host    string   `json:"host"`
+	Methods []string `json:"methods"`
+	Paths   []string `json:"paths"`
 }
 
 // Templates returns the templates that the caller may use.

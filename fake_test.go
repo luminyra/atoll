@@ -109,7 +109,7 @@ func (f *fake) call(name string) {
 }
 
 func (f *fake) Capabilities(context.Context) (isle.Capabilities, error) {
-	return isle.Capabilities{Isolation: "container", Background: true, Files: true, Extend: true, Egress: true}, nil
+	return isle.Capabilities{Isolation: "container", Background: true, Files: true, Extend: true, Egress: true, Credentials: true}, nil
 }
 
 func (f *fake) Version(context.Context) (string, error) {

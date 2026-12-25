@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/luminyra/cask"
@@ -73,6 +74,31 @@ func (s *Service) closed(ctx context.Context) (string, error) {
 		return "disk", refuse(ErrClosed, "the disk is nearly full")
 	}
 	return "", nil
+}
+
+// admitsCredentials returns ErrClosed unless Verify found that the backend
+// hands a credential to its host alone, and atoll has the values.
+func (s *Service) admitsCredentials(ctx context.Context, list []Credential) error {
+	if len(list) == 0 {
+		return nil
+	}
+	if _, err := s.credentials(list); err != nil {
+		slog.ErrorContext(ctx, "atoll cannot make a sandbox with credentials", slog.Any("error", err))
+		return refuse(ErrClosed, "the template's credentials are not configured; an operator must add them")
+	}
+	version, err := s.backendVersion(ctx)
+	if err != nil {
+		return err
+	}
+	held, err := s.db.Get[bool](ctx, `SELECT credentials FROM verifications WHERE backend=@backend AND backend_version=@version AND denied_hash=@denied
+ ORDER BY created_at DESC, id DESC LIMIT 1`, cask.Args{"backend": s.backend, "version": version, "denied": s.deniedHash})
+	if err != nil && !errors.Is(err, cask.ErrNotFound) {
+		return err
+	}
+	if !held {
+		return refuse(ErrClosed, "an operator must run atoll verify first, and find that credentials are safe")
+	}
+	return nil
 }
 
 // FreeDisk returns the last reading of the free disk space under the
