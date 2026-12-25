@@ -21,7 +21,8 @@ type Lease struct {
 	State string `json:"state"`
 	// EndReason says why a lease ends or ended: stopped, expired, failed,
 	// refused, missing, absent, revoked, operator, unreachable or
-	// network_unenforced.
+	// network_unenforced. Revoked means that its version was, or that Ward
+	// deleted its caller.
 	EndReason string     `json:"end_reason,omitempty"`
 	CPU       int        `json:"cpu"`
 	MemoryMiB int        `json:"memory_mib"`

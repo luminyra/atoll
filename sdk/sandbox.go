@@ -53,7 +53,8 @@ type Info struct {
 	State    State  `json:"state"`
 	// EndReason says why the sandbox ends or ended: stopped, expired,
 	// failed, refused, missing, absent, revoked, operator, unreachable or
-	// network_unenforced.
+	// network_unenforced. Revoked means that the template's version was, or
+	// that Ward deleted the caller.
 	EndReason  string     `json:"end_reason"`
 	CPU        int        `json:"cpu"`
 	MemoryMiB  int        `json:"memory_mib"`

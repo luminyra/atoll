@@ -14,11 +14,13 @@ var passwordField = regexp.MustCompile(`(?i)(password\s*=\s*)('[^']*'|\S+)`)
 // operator can tell why startup failed without the log leaking credentials.
 func redact(msg string, err error, cfg Config) error {
 	cause := err.Error()
-	secrets := []string{cfg.Database.URL, cfg.Database.Password, cfg.ProviderKey}
-	if u, perr := url.Parse(cfg.Database.URL); perr == nil && u.User != nil {
-		if p, ok := u.User.Password(); ok {
-			_, escaped, _ := strings.Cut(u.User.String(), ":")
-			secrets = append(secrets, escaped, p)
+	secrets := []string{cfg.Database.URL, cfg.Database.Password, cfg.ProviderKey, cfg.Ward.Events.NATS.URL}
+	for _, raw := range []string{cfg.Database.URL, cfg.Ward.Events.NATS.URL} {
+		if u, perr := url.Parse(raw); perr == nil && u.User != nil {
+			if p, ok := u.User.Password(); ok {
+				_, escaped, _ := strings.Cut(u.User.String(), ":")
+				secrets = append(secrets, escaped, p)
+			}
 		}
 	}
 	for _, s := range secrets {

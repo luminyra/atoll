@@ -162,6 +162,19 @@ The ID of a user starts with `user_`, that of a machine with `machine_`. **If no
 
 Disable them in Ward first, or they may start another. Each end is in the audit trail as `lease.stop`, with the operator's name, and the lease's `end_reason` is `operator`. `atoll template revoke` ends every sandbox of a template's version, whoever it belongs to.
 
+Whom Ward **deletes** needs none of this if atoll hears of it. Turn on one way, or both; an event that comes twice is acted on once:
+
+```toml
+[ward.events] # Ward publishes to NATS JetStream, and atoll reaches it
+enabled = true
+nats = { url = "nats://nats.example.com:4222", creds_file = "/etc/atoll/nats.creds" }
+
+[ward.webhook] # or a webhook subscription of Ward's to http://atoll…:9149/hooks/ward, for user.deleted and machine.deleted
+secrets = ["whsec_…"] # better in ATOLL_WARD_WEBHOOK_SECRETS
+```
+
+The credentials need to create and read the durable consumer `atoll` of the stream `WARD_EVENTS`, on `ward.events.*.*.deleted`. The webhook is on `internal.addr`, which Ward then has to reach, over a private network: `/metrics` is there too. Their sandboxes end with the reason `revoked` within a few seconds, and they get no others. Users deleted while neither was on are not caught up with once NATS no longer has the events: end their leases as above.
+
 ### Crashes
 
 atoll can be killed at any time: nothing is created twice and no command is started twice. A command whose start was interrupted is `unknown`, and its caller decides. A creation whose outcome nobody knows keeps its place in the quota until it is found, or until ten minutes after its expiry with three lookups that found nothing. `atoll review` lists what is unresolved.
