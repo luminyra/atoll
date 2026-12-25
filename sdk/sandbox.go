@@ -23,6 +23,8 @@ type Template struct {
 	// Public sandboxes reach the public Internet; others only Domains.
 	Public  bool     `json:"public"`
 	Domains []string `json:"domains"`
+	// Previews says that Sandbox.Preview works.
+	Previews bool `json:"previews"`
 }
 
 // Templates returns the templates that the caller may use.

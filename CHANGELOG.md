@@ -22,6 +22,8 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - An audit trail of operators' changes and of what atoll released by itself.
 - `atoll lease list` and `atoll lease stop ID | --actor | --tenant` for operators, with a record of each end in the audit trail. The sandboxes of somebody who lost access run on until they expire; this ends them. Stopping fails if no active lease matches.
 - `GET /v1/leases/{id}/files/real` and the SDK's `RealPath` tell where a path leads.
+- Previews: links to programs that listen in a sandbox, for browsers. `POST /v1/leases/{id}/previews` and the SDK's `Sandbox.Preview` make one, for templates with `previews = true`. They need `preview.url`, a domain of their own with a TLS proxy in front, and are off without it. The schema grows by a migration.
+- The tools Glob and Grep, with the arguments and rules of keel's own.
 - A deployment guide with samples, in `deploy`, the images by digest and the OpenSandbox server with a hash of all it installs.
 
 ### Changed

@@ -51,6 +51,9 @@ type cases struct {
 	files         writ.Query[listFiles, []File]
 	realPath      writ.Query[findRealPath, string]
 	remove        writ.Command[removeFile, struct{}]
+	preview       writ.Command[createPreview, Preview]
+	previews      writ.Query[listPreviews, []Preview]
+	closePreview  writ.Command[closePreview, struct{}]
 	attach        writ.Command[attachSession, crew.Opened]
 	record        writ.Command[recordResult, struct{}]
 	reconcile     writ.Command[reconcileLease, struct{}]
@@ -80,6 +83,8 @@ type cases struct {
 	reserve       writ.Command[reserveCommand, reserved]
 	dispatch      writ.Command[dispatchCommand, Command]
 	settle        writ.Command[settleCommand, Command]
+	openPreview   writ.Command[openPreview, Preview]
+	visit         writ.Query[visitPreview, visited]
 }
 
 // cmd returns the use cases, built when first used.
@@ -118,6 +123,9 @@ func (s *Service) build() {
 		files:         writ.NewQuery("files.List", files{s}, useCase(validate, known)...),
 		realPath:      writ.NewQuery("files.RealPath", realPath{s}, useCase(validate, known)...),
 		remove:        writ.NewCommand("files.Remove", remove{s}, useCase(validate, known)...),
+		preview:       writ.NewCommand("previews.Create", preview{s}, useCase(validate, known)...),
+		previews:      writ.NewQuery("previews.List", previewList{s}, useCase(known)...),
+		closePreview:  writ.NewCommand("previews.Close", closer{s}, useCase(known)...),
 		attach:        writ.NewCommand("sessions.Attach", attach{s}, useCase()...),
 		record:        writ.NewCommand("sessions.Record", record{s}, useCase(validate)...),
 		reconcile:     writ.NewCommand("leases.Reconcile", reconcile{s}, useCase()...),
@@ -147,6 +155,9 @@ func (s *Service) build() {
 		reserve:       writ.NewCommand("commands.Reserve", reserve{s}, transition(tx)...),
 		dispatch:      writ.NewCommand("commands.Dispatch", dispatch{s}, transition()...),
 		settle:        writ.NewCommand("commands.Settle", settle{s}, transition()...),
+		openPreview:   writ.NewCommand("previews.Open", opener{s}, transition(tx)...),
+		// A page asks for many files: visits are not worth a line in the log.
+		visit: writ.NewQuery("previews.Visit", visit{s}, transition()...),
 	}
 }
 

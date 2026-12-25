@@ -26,12 +26,13 @@ var bodies = map[string]string{
 	"POST /v1/leases/{id}/extend":   `{"ttl_seconds":60}`,
 	"POST /v1/leases/{id}/commands": `{"command":"true"}`,
 	"PUT /v1/leases/{id}/files":     `content`,
+	"POST /v1/leases/{id}/previews": `{"port":3000}`,
 }
 
 // request returns a valid request for an endpoint, given as its pattern.
 func request(pattern, token, lease, command string) *http.Request {
 	method, path, _ := strings.Cut(pattern, " ")
-	path = strings.NewReplacer("{id}", lease, "{cid}", command).Replace(path)
+	path = strings.NewReplacer("{id}", lease, "{cid}", command, "{pid}", command).Replace(path)
 	switch {
 	case strings.HasSuffix(path, "/files"), strings.HasSuffix(path, "/files/real"):
 		path += "?path=/work/a"
@@ -57,7 +58,7 @@ func answer(s *Service, r *http.Request) *httptest.ResponseRecorder {
 func TestEveryEndpointAuthenticates(t *testing.T) {
 	s := &Service{c: Config{Identity: cast()}}
 	s.c.Limits.fill()
-	if len(s.endpoints()) != 16 {
+	if len(s.endpoints()) != 19 {
 		t.Errorf("%d endpoints", len(s.endpoints()))
 	}
 	for pattern := range s.endpoints() {
@@ -86,7 +87,7 @@ func TestMalformedRequests(t *testing.T) {
 				t.Errorf("%s with lease %s: %d", pattern, id, w.Code)
 			}
 		}
-		if strings.Contains(pattern, "{cid}") {
+		if strings.Contains(pattern, "{cid}") || strings.Contains(pattern, "{pid}") {
 			if w := answer(s, request(pattern, "alice", someLease, "x")); w.Code != 400 {
 				t.Errorf("%s with a malformed command: %d", pattern, w.Code)
 			}
@@ -100,6 +101,9 @@ func TestMalformedRequests(t *testing.T) {
 		{"GET", "/v1/leases/" + someLease + "/commands/" + someCommand + "?wait=soon", ``},
 		{"GET", "/v1/leases/" + someLease + "/commands/" + someCommand + "/output?cursor=x", ``},
 		{"PUT", "/v1/leases/" + someLease + "/files?path=x", `a`},
+		{"POST", "/v1/leases/" + someLease + "/previews", `{"port":0}`},
+		{"POST", "/v1/leases/" + someLease + "/previews", `{"port":65536}`},
+		{"POST", "/v1/leases/" + someLease + "/previews", `{"port":80,"ttl_seconds":86401}`},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer alice")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +92,9 @@ type fake struct {
 	during func(call string)
 	// shell, if set, runs every command at once and returns its output.
 	shell func(id, line string) string
+	// program is what listens on every port.
+	program *url.URL
+	portErr error
 }
 
 func newFake() *fake { return &fake{sandboxes: map[string]*fakeSandbox{}, version: "1"} }
@@ -349,6 +353,21 @@ func (f *fake) Remove(_ context.Context, id, path string) error {
 		delete(s.files, path)
 	}
 	return err
+}
+
+func (f *fake) Port(_ context.Context, id string, port int) (*url.URL, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if port == 44772 {
+		return nil, isle.ErrInvalid
+	}
+	if _, err := f.box(id); err != nil {
+		return nil, err
+	}
+	if f.portErr != nil {
+		return nil, f.portErr
+	}
+	return &url.URL{Scheme: "http", Host: f.program.Host, Path: fmt.Sprint("/proxy/", port)}, nil
 }
 
 var testHosts = []netip.Prefix{netip.MustParsePrefix("11.0.0.1/32")}

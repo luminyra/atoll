@@ -141,6 +141,13 @@ func TestLoadRejectsUnsafeSettings(t *testing.T) {
 		{"a private address", map[string]string{"ADDR": "10.0.0.5:9148"}, "behind_tls_proxy"},
 		{"a name", map[string]string{"ADDR": "atoll.internal:9148"}, "behind_tls_proxy"},
 		{"every address behind a proxy", map[string]string{"ADDR": ":9148", "BEHIND_TLS_PROXY": "true"}, ""},
+		{"previews", map[string]string{"PREVIEW_URL": "https://*.preview.example"}, ""},
+		{"previews on this machine", map[string]string{"PREVIEW_URL": "http://*.localhost:9150"}, ""},
+		{"previews in the clear", map[string]string{"PREVIEW_URL": "http://*.preview.example"}, "must be https"},
+		{"previews at one name", map[string]string{"PREVIEW_URL": "https://preview.example"}, "must be like"},
+		{"previews for everybody", map[string]string{"PREVIEW_URL": "https://*.preview.example", "PREVIEW_ADDR": ":9150"}, "behind_tls_proxy"},
+		{"previews behind a proxy", map[string]string{"PREVIEW_URL": "https://*.preview.example", "PREVIEW_ADDR": ":9150", "BEHIND_TLS_PROXY": "true"}, ""},
+		{"previews of a remote origin", map[string]string{"PREVIEW_URL": "https://*.preview.example", "ORIGIN": "https://sandbox.example", "ALLOW_REMOTE_ORIGIN": "true"}, "needs an origin on loopback"},
 		{"every address with an identity", map[string]string{"ADDR": ":9148", "IDENTITY_ENABLED": "true", "IDENTITY_CERT_FILE": "c", "IDENTITY_KEY_FILE": "k", "IDENTITY_CA_FILE": "a"}, ""},
 	} {
 		vars := map[string]string{

@@ -160,7 +160,7 @@ func TestTenantsApart(t *testing.T) {
 			}
 		}
 	}
-	if tried != 13*6 {
+	if tried != 16*6 {
 		t.Errorf("tried %d requests", tried)
 	}
 	for _, token := range []string{"bob", "agent", "carol", "dave", "mallory", "moved"} {

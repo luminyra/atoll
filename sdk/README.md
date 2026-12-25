@@ -19,6 +19,7 @@ import atoll "github.com/luminyra/atoll/sdk"
 | Run a command, or get one again by its ID | `Sandbox.Start`, `Sandbox.Command` |
 | Follow it | `Command.Stream`, a reader of its output; `Command.Wait`, `Command.Result`, `Command.Cancel` |
 | Move files | `Sandbox.Upload`, `Download`, `Files`, `RealPath`, `Remove` |
+| Open what a program there serves | `Sandbox.Preview` returns a link for a browser; `Previews`, `ClosePreview` |
 | Tell errors apart | `errors.Is` with `ErrLimit`, `ErrStale`, `ErrDenied`, `ErrNotFound`, `ErrInvalid`, `ErrUnauthenticated`, `ErrUnavailable` |
 
 Calls are repeated for a minute, `Config.Retry`, while atoll does not answer. Creations and starts carry an idempotency key, so a repeated one does nothing twice. Give `Order.Key` or `Run.Key` to repeat one from another process, after a crash of yours. A `Create` that is canceled stops its sandbox, but not with an `Order.Key`, since another process may use that sandbox. Uploads are not repeated.

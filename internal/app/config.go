@@ -79,6 +79,7 @@ type Config struct {
 	Commands   Commands        `toml:"commands" env:"COMMANDS"`
 	Files      Files           `toml:"files" env:"FILES"`
 	Disk       Disk            `toml:"disk" env:"DISK"`
+	Preview    Preview         `toml:"preview" env:"PREVIEW"`
 	Database   cask.PoolConfig `toml:"database" env:"DATABASE"`
 	Internal   Internal        `toml:"internal" env:"INTERNAL"`
 	// AccessLog logs each request to the lease API.
@@ -159,6 +160,17 @@ type Disk struct {
 	MinFreeMiB        int           `toml:"min_free_mib" env:"MIN_FREE_MIB" default:"10240" usage:"free disk space in MiB under which no lease is admitted"`
 }
 
+// Preview serves links to programs in the sandboxes, for browsers, of the
+// templates that allow it.
+type Preview struct {
+	// URL is where browsers reach the previews, each at a name of its own.
+	// The names must lead to a proxy that serves TLS for them and passes the
+	// Host header on to Addr. Use a domain with nothing else on it: the pages
+	// are the sandboxes'.
+	URL  string `toml:"url" env:"URL" usage:"where browsers reach previews of sandboxes, such as https://*.preview.example.com; empty serves none"`
+	Addr string `toml:"addr" env:"ADDR" default:"127.0.0.1:9150" usage:"address of the previews, without TLS; one that is not loopback needs behind_tls_proxy"`
+}
+
 // Internal serves /livez, /readyz and /metrics, which clients must not
 // reach.
 type Internal struct {
@@ -228,6 +240,25 @@ func (c Config) Validate() error {
 		veto.Field("commands.output_mib", c.Commands.OutputMiB, veto.Min(1)),
 		veto.Field("commands.watch", c.Commands.Watch, veto.Min(100*time.Millisecond)),
 		veto.Field("files.max_mib", c.Files.MaxMiB, veto.Min(1)),
+		veto.When(c.Preview.URL != "", veto.Field("preview.url", c.Preview.URL, func(s string) error {
+			if err := atoll.CheckPreviewURL(s); err != nil {
+				return veto.Fail("PREVIEW_URL", strings.TrimPrefix(err.Error(), isle.ErrInvalid.Error()+": "))
+			}
+			if !c.localOrigin() {
+				return veto.Fail("REMOTE_ORIGIN", "needs an origin on loopback: atoll reaches the sandboxes' ports on this machine only")
+			}
+			return nil
+		})),
+		veto.When(c.Preview.URL != "", veto.Field("preview.addr", c.Preview.Addr, func(s string) error {
+			host, _, err := net.SplitHostPort(s)
+			if err != nil {
+				return veto.Fail("ADDRESS", "must be host:port")
+			}
+			if !loopback(host) && !c.BehindTLSProxy {
+				return veto.Fail("PLAINTEXT", "would take the secrets of links in the clear: use loopback, or behind_tls_proxy to confirm that only a TLS proxy reaches it")
+			}
+			return nil
+		})),
 		veto.Field("disk.interval", c.Disk.Interval, veto.Min(5*time.Second)),
 		veto.Field("disk.min_free_mib", c.Disk.MinFreeMiB, veto.Min(1)),
 	)
@@ -274,7 +305,7 @@ func (c Config) controller() (atoll.Config, error) {
 	}
 	hosts, err := c.hosts()
 	return atoll.Config{
-		BackendID: c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, Parallel: c.Leases.Parallel,
+		BackendID: c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, Parallel: c.Leases.Parallel,
 		Limits: atoll.Limits{
 			Leases: c.Leases.Limit, CPU: c.Leases.CPU, MemoryMiB: c.Leases.MemoryMiB,
 			TotalLeases: c.Capacity.Leases, TotalCPU: c.Capacity.CPU, TotalMemoryMiB: c.Capacity.MemoryMiB,

@@ -35,6 +35,10 @@ type Definition struct {
 	// one.
 	Public  bool     `toml:"public"`
 	Domains []string `toml:"domains"`
+	// Previews lets the callers of the sandboxes make links to programs in
+	// them, for browsers. Whoever has a link sees what the program shows, and
+	// its pages can pass on what the sandbox knows, whatever its network.
+	Previews bool `toml:"previews"`
 	// Allow lists who may use the template: "APP" for all of a Ward app, or
 	// "APP/ORGANIZATION". Empty is nobody.
 	Allow []string `toml:"allow"`
@@ -88,19 +92,20 @@ type version struct {
 	MaxTTL     int64 `db:"max_ttl_seconds"`
 	Public     bool
 	Domains    cask.JSON[[]string]
+	Previews   bool
 	CreatedBy  string
 	CreatedAt  time.Time
 	RevokedAt  *time.Time
 }
 
-const versionColumns = "v.template,v.version,v.image,v.cpu,v.memory_mib,v.disk_mib,v.default_ttl_seconds,v.max_ttl_seconds,v.public,v.domains,v.created_by,v.created_at,v.revoked_at"
+const versionColumns = "v.template,v.version,v.image,v.cpu,v.memory_mib,v.disk_mib,v.default_ttl_seconds,v.max_ttl_seconds,v.public,v.domains,v.previews,v.created_by,v.created_at,v.revoked_at"
 
 // offered matches a template t that its access list gives the caller, @app
 // in the organization @org.
 const offered = "EXISTS(SELECT 1 FROM template_access a WHERE a.template=t.name AND a.app_id=@app AND a.organization_id IN ('',@org))"
 
 func (v version) same(d Definition) bool {
-	return v.Image == d.Image && v.CPU == d.CPU && v.MemoryMiB == d.MemoryMiB && v.DiskMiB == d.DiskMiB && v.Public == d.Public &&
+	return v.Image == d.Image && v.CPU == d.CPU && v.MemoryMiB == d.MemoryMiB && v.DiskMiB == d.DiskMiB && v.Public == d.Public && v.Previews == d.Previews &&
 		v.DefaultTTL == int64(d.DefaultTTL/time.Second) && v.MaxTTL == int64(d.MaxTTL/time.Second) && slices.Equal(v.Domains.V, domains(d))
 }
 
@@ -121,6 +126,7 @@ type Offer struct {
 	MaxTTLSeconds     int64    `json:"max_ttl_seconds"`
 	Public            bool     `json:"public"`
 	Domains           []string `json:"domains"`
+	Previews          bool     `json:"previews"`
 }
 
 // Offers returns the templates that the caller of token may use now.
@@ -143,7 +149,7 @@ func (h offers) Handle(ctx context.Context, _ listTemplates) ([]Offer, error) {
 	for i, v := range rows {
 		out[i] = Offer{
 			Name: v.Template, Version: v.Version, CPU: v.CPU, MemoryMiB: v.MemoryMiB, DiskMiB: v.DiskMiB,
-			DefaultTTLSeconds: v.DefaultTTL, MaxTTLSeconds: v.MaxTTL, Public: v.Public, Domains: v.Domains.V,
+			DefaultTTLSeconds: v.DefaultTTL, MaxTTLSeconds: v.MaxTTL, Public: v.Public, Domains: v.Domains.V, Previews: v.Previews,
 		}
 	}
 	return out, err
@@ -170,6 +176,7 @@ type TemplateVersion struct {
 	MaxTTLSeconds     int64      `json:"max_ttl_seconds"`
 	Public            bool       `json:"public"`
 	Domains           []string   `json:"domains"`
+	Previews          bool       `json:"previews"`
 	CreatedBy         string     `json:"created_by"`
 	CreatedAt         time.Time  `json:"created_at"`
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
@@ -211,7 +218,7 @@ func (s *Service) Templates(ctx context.Context) ([]Template, error) {
 		for _, v := range versions {
 			t.Versions = append(t.Versions, TemplateVersion{
 				Version: v.Version, Image: v.Image, CPU: v.CPU, MemoryMiB: v.MemoryMiB, DiskMiB: v.DiskMiB,
-				DefaultTTLSeconds: v.DefaultTTL, MaxTTLSeconds: v.MaxTTL, Public: v.Public, Domains: v.Domains.V,
+				DefaultTTLSeconds: v.DefaultTTL, MaxTTLSeconds: v.MaxTTL, Public: v.Public, Domains: v.Domains.V, Previews: v.Previews,
 				CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, RevokedAt: v.RevokedAt, Leases: active[v.Version],
 			})
 		}
@@ -249,12 +256,12 @@ func (h publish) Handle(ctx context.Context, in publishTemplate) (int, error) {
 	case err != nil && !errors.Is(err, cask.ErrNotFound):
 		return 0, err
 	default:
-		number, err = db.Get[int](ctx, `INSERT INTO template_versions(template,version,image,cpu,memory_mib,disk_mib,default_ttl_seconds,max_ttl_seconds,public,domains,created_by)
- VALUES(@name,(SELECT coalesce(max(version),0)+1 FROM template_versions WHERE template=@name),@image,@cpu,@memory,@disk,@default,@max,@public,@domains,@operator) RETURNING version`,
+		number, err = db.Get[int](ctx, `INSERT INTO template_versions(template,version,image,cpu,memory_mib,disk_mib,default_ttl_seconds,max_ttl_seconds,public,domains,previews,created_by)
+ VALUES(@name,(SELECT coalesce(max(version),0)+1 FROM template_versions WHERE template=@name),@image,@cpu,@memory,@disk,@default,@max,@public,@domains,@previews,@operator) RETURNING version`,
 			cask.Args{
 				"name": in.Name, "image": in.Image, "cpu": in.CPU, "memory": in.MemoryMiB, "disk": in.DiskMiB,
 				"default": int64(in.DefaultTTL / time.Second), "max": int64(in.MaxTTL / time.Second),
-				"public": in.Public, "domains": cask.JSON[[]string]{V: domains(in.Definition)}, "operator": in.Operator,
+				"public": in.Public, "domains": cask.JSON[[]string]{V: domains(in.Definition)}, "previews": in.Previews, "operator": in.Operator,
 			})
 		if err != nil {
 			return 0, err
@@ -273,7 +280,7 @@ func (h publish) Handle(ctx context.Context, in publishTemplate) (int, error) {
 		}
 	}
 	return number, h.s.record(ctx, in.Operator, "template.publish", "template", in.Name, map[string]any{
-		"version": number, "image": in.Image, "public": in.Public, "domains": domains(in.Definition), "allow": in.Allow,
+		"version": number, "image": in.Image, "public": in.Public, "domains": domains(in.Definition), "previews": in.Previews, "allow": in.Allow,
 	})
 }
 
