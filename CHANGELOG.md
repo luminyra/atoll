@@ -47,6 +47,10 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - A lease whose creation has no known outcome is released ten minutes after its expiry when three lookups found nothing. `resolve-absent` remains for a backend that is lost.
 - Stopping a sandbox of one's own no longer needs a role.
 
+### Security
+
+- The configuration that atoll logs as it starts hides `ward.events.nats.url`, which it showed with its password, and the user and password in any other address. An error about the configuration no longer quotes a value that is malformed or lacks its quotation marks, which may be a secret.
+
 ## [0.9.0] - 2026-12-23
 
 Released as `v0.9.0`.
