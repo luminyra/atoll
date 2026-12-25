@@ -75,3 +75,26 @@ func (h callerDeletion) Handle(ctx context.Context, in deleteCaller) (struct{}, 
 func (s *Service) deleted(ctx context.Context, c Caller) (bool, error) {
 	return s.db.Get[bool](ctx, "SELECT EXISTS(SELECT 1 FROM deleted_callers WHERE app_id=@app AND id=@id)", cask.Args{"app": c.App, "id": c.ID})
 }
+
+// Holdings are what a caller has: active leases, and whether an operator gave
+// them a quota of their own.
+type Holdings struct {
+	Leases int
+	Quota  bool
+}
+
+// Callers implements Operator.
+func (s *Service) Callers(ctx context.Context, app string) ([]string, error) {
+	return s.db.List[string](ctx, `SELECT id FROM (
+ SELECT actor AS id FROM leases WHERE starts_with(tenant,@app||'/') AND desired='running' AND actual<>'gone'
+ UNION SELECT substr(tenant,length(@own)+1) FROM quotas WHERE starts_with(tenant,@own)) c
+ WHERE NOT EXISTS (SELECT 1 FROM deleted_callers d WHERE d.app_id=@app AND d.id=c.id) ORDER BY id`,
+		cask.Args{"app": app, "own": Caller{App: app}.tenant()})
+}
+
+// Holdings implements Operator.
+func (s *Service) Holdings(ctx context.Context, app, id string) (Holdings, error) {
+	return s.db.Get[Holdings](ctx, `SELECT
+ (SELECT count(*) FROM leases WHERE actor=@id AND starts_with(tenant,@app||'/') AND desired='running' AND actual<>'gone') AS leases,
+ EXISTS (SELECT 1 FROM quotas WHERE tenant=@own) AS quota`, cask.Args{"app": app, "id": id, "own": Caller{App: app, ID: id}.tenant()})
+}

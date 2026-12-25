@@ -41,6 +41,15 @@ type Operator interface {
 	// Review lists the leases whose creation has no known outcome.
 	Review(context.Context) ([]Unresolved, error)
 	ResolveAbsent(ctx context.Context, id string, checks int, operator, evidence string) error
+	// Callers returns the IDs of the users and machines of app who have
+	// active leases or a quota of their own, without those whose deletion
+	// atoll has handled.
+	Callers(ctx context.Context, app string) ([]string, error)
+	// Holdings says what CallerDeleted would end.
+	Holdings(ctx context.Context, app, id string) (Holdings, error)
+	// CallerDeleted does for a user or a machine whom Ward deleted what its
+	// event would have done.
+	CallerDeleted(ctx context.Context, app, id string, at time.Time) error
 }
 
 // OpenOperator does not migrate or change controller settings. c needs no

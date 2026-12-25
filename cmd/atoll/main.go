@@ -13,6 +13,7 @@
 //	atoll lease list [--actor ID] [--tenant TENANT]  list active leases, whose they are and what they run
 //	atoll lease stop ID | --actor ID | --tenant TENANT
 //	                                                 end leases at once, with everything in them
+//	atoll caller delete APP [ID...] [-yes]           end what users and machines have whom Ward deleted and atoll missed
 //	atoll review                                     list leases that need review
 //	atoll resolve-absent LEASE CHECKS EVIDENCE_REF   confirm a lease's sandbox is gone
 //	atoll check                                      validate the configuration and exit
@@ -49,7 +50,8 @@ const usage = `usage: atoll [flags]
        atoll resolve-absent LEASE CHECKS EVIDENCE_REF [flags]
        atoll template publish FILE | list | rollback NAME VERSION | disable NAME | enable NAME | revoke NAME VERSION [flags]
        atoll lease list [--actor ID] [--tenant TENANT] | stop ID | stop --actor ID | stop --tenant TENANT [flags]
-       atoll quota set TENANT LEASES CPU MEMORY_MIB | clear TENANT [flags]`
+       atoll quota set TENANT LEASES CPU MEMORY_MIB | clear TENANT [flags]
+       atoll caller delete APP [ID...] [-yes] [flags]`
 
 // operation is an operators' command: its arguments, before the flags, and
 // what it does, returning what to print. One that selects leases gets the ID,
@@ -192,6 +194,11 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 		}
 		_, err := fmt.Fprintln(stdout, "configuration ok")
 		return err
+	case "caller":
+		if len(args) < 2 || args[1] != "delete" {
+			return srv.UsageError(errors.New(usage))
+		}
+		return app.DeleteCallers(ctx, args[2:], o, stdout)
 	case "version":
 		_, err := fmt.Fprintln(stdout, srv.Version())
 		return err

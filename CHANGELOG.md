@@ -10,6 +10,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 
 ### Added
 
+- `atoll caller delete APP [ID...] [-yes]` finds the users and machines whom ward deleted without atoll hearing of it, and with `-yes` ends their sandboxes and quotas as the event would have. It asks ward with the app's key in the new `ward.secret_keys`. `Operator` has `Callers`, `Holdings` and `CallerDeleted` for it.
 - Templates with versions, which operators publish, roll back, disable and revoke with `atoll template`. Each says its image, size, lifetime, network and who may use it.
 - Commands in the background, with output from any position, a timeout, and cancel. They outlive the caller and atoll.
 - Files: upload, download, list and remove.

@@ -116,6 +116,10 @@ type Config struct {
 type Ward struct {
 	Events  WardEvents  `toml:"events" env:"EVENTS"`
 	Webhook WardWebhook `toml:"webhook" env:"WEBHOOK"`
+	// SecretKeys are the apps' sk_ secret keys at Ward, by app ID, with
+	// which "atoll caller delete" asks who was deleted. The atoll that serves
+	// does not use them.
+	SecretKeys map[string]string `toml:"secret_keys" secret:"true" usage:"the apps' sk_ secret keys at Ward, by app ID, for atoll caller delete"`
 }
 
 // WardEvents reads user.deleted and machine.deleted from Ward's stream in
@@ -152,6 +156,14 @@ var hookPath = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
 func (c Config) validateWard() error {
 	e, h := c.Ward.Events, c.Ward.Webhook
 	return veto.All(
+		veto.Field("ward.secret_keys", c.Ward.SecretKeys, func(m map[string]string) error {
+			for _, app := range slices.Sorted(maps.Keys(m)) {
+				if !strings.HasPrefix(m[app], "sk_") {
+					return veto.Fail("SECRET", "has no key for "+app+" that Ward issued, starting with sk_")
+				}
+			}
+			return nil
+		}),
 		veto.When(e.Enabled, veto.All(
 			veto.Field("ward.events.nats.url", e.NATS.URL, veto.Required, dovenats.CheckURL),
 			veto.Field("ward.events.stream", e.Stream, veto.Required),
