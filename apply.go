@@ -62,7 +62,7 @@ func validKey(key string) error {
 // Apply admits a lease of a template for the caller of token, or returns
 // the lease that an earlier Apply with the same idempotency key admitted;
 // ErrConflict when that one asked for something else. It returns ErrDenied
-// for a template the caller may not use, ErrQuota when the caller's tenant or
+// for a template the caller may not use and for a caller whom Ward deleted, ErrQuota when the caller's tenant or
 // the machine is at its limit, ErrClosed while the backend is not known to be
 // safe, and ErrBackend when another controller has taken over.
 func (s *Service) Apply(ctx context.Context, token, key string, o Order) (Lease, error) {
@@ -110,6 +110,12 @@ func (h apply) Handle(ctx context.Context, in applyLease) (Lease, error) {
 		}
 		if backend != s.backend {
 			return ErrBackend
+		}
+		// Ward may still have said yes a moment before it deleted them.
+		if gone, err := s.deleted(ctx, c); err != nil {
+			return err
+		} else if gone {
+			return refuse(ErrDenied, "your account was deleted")
 		}
 		out, err = s.db.Get[lease](ctx, "SELECT "+columns+" FROM leases WHERE tenant=@tenant AND actor=@actor AND request=@request",
 			cask.Args{"tenant": c.tenant(), "actor": c.ID, "request": in.Key})

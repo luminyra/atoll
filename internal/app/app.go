@@ -259,11 +259,18 @@ func newService(c *ioc.Container) (*Service, error) {
 	}
 	lifecycle.Check("postgres", db.Ping)
 
+	var deleter deleter
 	addrs := map[string]func() net.Addr{}
 	if !cfg.Internal.Disabled {
-		internal := lifecycle.InternalServer(cfg.Internal.Addr, map[string]http.Handler{
-			"GET /metrics": ins.PrometheusHandler(),
-		})
+		routes := map[string]http.Handler{"GET /metrics": ins.PrometheusHandler()}
+		if hook := cfg.Ward.Webhook; hook.configured() {
+			h, err := ward.Webhook{Events: deletions(&deleter), Secrets: hook.Secrets, AppSecrets: hook.AppSecrets, Logger: logger}.Handler()
+			if err != nil {
+				return nil, srv.UsageError(fmt.Errorf("ward.webhook: %w", err))
+			}
+			routes["POST "+hook.Path] = h
+		}
+		internal := lifecycle.InternalServer(cfg.Internal.Addr, routes)
 		addrs["internal"] = internal.Addr
 		lifecycle.Add(srv.Serve("internal", internal))
 	}
@@ -297,6 +304,7 @@ func newService(c *ioc.Container) (*Service, error) {
 		if err != nil {
 			return redact("configuration or migration failed", err, cfg)
 		}
+		deleter.Store(s)
 		if err := watch(ins, s); err != nil {
 			return err
 		}
@@ -318,6 +326,16 @@ func newService(c *ioc.Container) (*Service, error) {
 		return nil
 	}, nil))
 	lifecycle.Add(srv.Hook("reconciler", scheduler.Start, scheduler.Shutdown))
+	if cfg.Ward.Events.Enabled {
+		consumer, closeNATS, err := wardConsumer(cfg.Ward.Events, &deleter, logger)
+		if err != nil {
+			return nil, srv.UsageError(redact("ward.events", err, cfg))
+		}
+		lifecycle.Add(srv.Hook("ward-nats", nil, closeNATS))
+		lifecycle.Add(srv.Serve("ward", consumer))
+	} else if !cfg.Ward.Webhook.configured() {
+		logger.Warn("atoll does not hear of whom Ward deletes, and their sandboxes run on until they expire: set ward.events or ward.webhook")
+	}
 	server := srv.HTTP(cfg.Addr, api)
 	addrs["api"] = server.Addr
 	lifecycle.Add(srv.Serve("api", server))

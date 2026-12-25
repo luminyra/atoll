@@ -181,3 +181,99 @@ func TestPreview(t *testing.T) {
 		t.Errorf("a stopped sandbox: %d", w.Code)
 	}
 }
+
+// TestPreviewOfDeletedCaller has Ward delete somebody whose previews are open:
+// neither the link, nor its cookie, nor a connection leads anywhere after it.
+func TestPreviewOfDeletedCaller(t *testing.T) {
+	defer func(d time.Duration) { recheck = d }(recheck)
+	recheck = 50 * time.Millisecond
+	ctx := t.Context()
+	program := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "" {
+			c, _, _ := http.NewResponseController(w).Hijack()
+			defer c.Close()
+			_, _ = io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+			_, _ = io.Copy(io.Discard, c)
+		}
+	}))
+	defer program.Close()
+	p := newFake()
+	p.program, _ = url.Parse(program.URL)
+	s := ready(t, p, Config{PreviewURL: "http://*.preview.localhost:9150"})
+	with := build
+	with.Previews = true
+	if _, err := s.Publish(ctx, "op", with); err != nil {
+		t.Fatal(err)
+	}
+	h := s.PreviewHandler()
+	visit := func(target, cookie string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", target, nil)
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	type page struct{ link, site, cookie string }
+	open := func(who string) (lease string, out page) {
+		t.Helper()
+		l := begin(t, s, who, "one")
+		link, err := s.Preview(ctx, who, l.ID, 3000, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := visit(link.URL, "").Result().Cookies()
+		if len(c) != 1 {
+			t.Fatal(c)
+		}
+		out = page{link: link.URL, cookie: c[0].Name + "=" + c[0].Value}
+		out.site, _, _ = strings.Cut(link.URL, "/.atoll/")
+		if w := visit(out.site+"/", out.cookie); w.Code != 200 {
+			t.Fatalf("before: %d", w.Code)
+		}
+		return l.ID, out
+	}
+	lease, alices := open("alice")
+	_, bobs := open("bob")
+	server := httptest.NewServer(h)
+	defer server.Close()
+	c, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	fmt.Fprintf(c, "GET /ws HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: %s\r\n\r\n", strings.TrimPrefix(alices.site, "http://"), alices.site, alices.cookie)
+	in := bufio.NewReader(c)
+	if line, err := in.ReadString('\n'); err != nil || !strings.Contains(line, "101") {
+		t.Fatal(line, err)
+	}
+
+	if err := s.CallerDeleted(ctx, "app", "alice", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if w := visit(alices.link, ""); w.Code != 410 || len(w.Result().Cookies()) != 0 {
+			t.Errorf("%s, the link: %d", when, w.Code)
+		}
+		if w := visit(alices.site+"/", alices.cookie); w.Code != 410 {
+			t.Errorf("%s, the cookie: %d", when, w.Code)
+		}
+		if link, err := s.Preview(ctx, "alice", lease, 3000, time.Hour); !errors.Is(err, ErrStale) {
+			t.Errorf("%s, a new link: %+v, %v", when, link, err)
+		}
+	}
+	// At once, while the sandbox is still there, and once it is gone.
+	check("before the sandbox is gone")
+	if _, err := io.Copy(io.Discard, in); err != nil {
+		t.Errorf("a connection outlives its owner: %v", err)
+	}
+	sweep(t, s)
+	sweep(t, s)
+	check("after")
+	if w := visit(bobs.site+"/", bobs.cookie); w.Code != 200 {
+		t.Errorf("somebody else's: %d", w.Code)
+	}
+}

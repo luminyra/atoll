@@ -34,6 +34,13 @@ hosts = ["REPLACE WITH THE PUBLIC ADDRESSES OF THIS MACHINE"]
 # If no public address leads to this machine, name its private ones and say so:
 # no_public_address = true
 
+# How atoll hears of the users and machines whom Ward deletes, to end their
+# sandboxes at once: over NATS, by webhook on internal.addr, or both.
+[ward.events]
+enabled = false # true once Ward publishes to NATS JetStream
+nats = { url = "nats://127.0.0.1:4222" }
+# [ward.webhook] is on once ATOLL_WARD_WEBHOOK_SECRETS has a whsec_ secret.
+
 [database]
 url = "postgres://atoll@db.example.com:5432/atoll?sslmode=verify-full"
 

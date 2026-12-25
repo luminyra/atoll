@@ -70,8 +70,8 @@ func TestSelection(t *testing.T) {
 		{"", ",,", ""},
 		{id, id + ",,", ""},
 		{id + " -config a.toml", id + ",,", "-config a.toml"},
-		{"--actor user_1", ",user_1,", ""},
-		{"-config a.toml -actor=user_1 --tenant app/org/o -log.level debug", ",user_1,app/org/o", "-config a.toml -log.level debug"},
+		{"--actor 0198c0de-0000-7000-8000-000000000001", ",0198c0de-0000-7000-8000-000000000001,", ""},
+		{"-config a.toml -actor=0198c0de-0000-7000-8000-000000000001 --tenant app/org/o -log.level debug", ",0198c0de-0000-7000-8000-000000000001,app/org/o", "-config a.toml -log.level debug"},
 	} {
 		chosen, flags, err := selection(strings.Fields(tc.args))
 		if err != nil || strings.Join(chosen, ",") != tc.chosen || !slices.Equal(flags, strings.Fields(tc.flags)) {
