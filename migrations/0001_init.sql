@@ -100,15 +100,6 @@ CREATE TABLE quotas (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- The users and machines whom Ward deleted, for good. Their leases ended, and
--- no other is admitted, whatever token they still hold.
-CREATE TABLE deleted_callers (
-    app_id text NOT NULL,
-    id text NOT NULL,
-    deleted_at timestamptz NOT NULL,
-    PRIMARY KEY (app_id, id)
-);
-
 CREATE TABLE controller_binding (
     singleton boolean PRIMARY KEY CHECK (singleton),
     backend text NOT NULL

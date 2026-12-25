@@ -81,7 +81,11 @@ A command ends as `succeeded`, `failed`, `timed_out` or `canceled`, or as `unkno
 
 Creating and extending needs the Ward role `sandbox_builder`, in the app and in the organization the caller acts in, which atoll asks Ward for each time. Everything else needs a valid token of the one who created the sandbox. Whoever loses the role, or is disabled, thus gets no new sandbox at once, and cannot use the old ones once the token expired. **The old ones, and the commands in them, run on until they expire**, up to 24 hours; an operator ends them with `atoll lease stop --actor`.
 
-**Whom Ward deletes loses their sandboxes at once**, in every organization of the app, and so does a deleted machine. atoll hears of it with `[ward.events]`, over NATS JetStream, or `[ward.webhook]`, on the internal listener, or both; without either, it warns at startup, and the sandboxes run on until they expire. The leases end with the reason `revoked`, and their places in the quota are free once the backend confirmed that the sandboxes are gone. No token of theirs gets another sandbox, and the audit trail has `caller.delete` and a `lease.stop` for each. The history of their leases stays, without what ran in them, which atoll never keeps.
+**Whom Ward deletes loses their sandboxes at once**, in every organization of the app, and so does a deleted machine. atoll hears of it with `[ward.events]`, over NATS JetStream, or `[ward.webhook]`, on the internal listener, or both; without either, it warns at startup, and the sandboxes run on until they expire. The leases end with the reason `revoked`, and their places in the quota are free once the backend confirmed that the sandboxes are gone. No token of theirs gets another sandbox, the previews of these sandboxes close at once, whoever has the link or its cookie, and the audit trail has `caller.delete`, a `lease.stop` for each and a `quota.clear` where the user had limits of their own, which are gone. The history of their leases stays, without what ran in them, which atoll never keeps.
+
+- A sandbox whose creation the backend never confirmed, and which it cannot find either, keeps its place until ten minutes after the lease's time, at most about a day.
+- When the backend refuses a creation just as its caller is deleted, the lease ends with `refused`, not `revoked`.
+- If atoll missed the event, such as in an outage longer than Ward keeps its events, `atoll lease stop --actor ID` ends the sandboxes. Ward refuses new ones by itself, since it no longer knows the caller.
 
 ## Operate it
 
