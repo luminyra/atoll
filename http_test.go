@@ -134,6 +134,7 @@ func TestProblem(t *testing.T) {
 		{isle.ErrMissing, http.StatusNotFound, trans.NotFound},
 		{ErrClosed, http.StatusServiceUnavailable, trans.Unavailable},
 		{authz.ErrUnavailable, http.StatusServiceUnavailable, trans.Unavailable},
+		{authz.ErrDisabled, http.StatusServiceUnavailable, trans.Unavailable},
 		{context.DeadlineExceeded, http.StatusServiceUnavailable, trans.Unavailable},
 	} {
 		err := problem(errs.Wrap(tc.err, "step", errs.Public.Attr("a lower layer's message")))

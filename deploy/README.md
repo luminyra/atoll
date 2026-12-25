@@ -71,7 +71,7 @@ atoll and OpenSandbox belong on one machine, and `origin` on loopback: atoll ref
 
 ## 3. Ward
 
-- Set `coffer_origin`, even without a Coffer. Ward does not serve `/v1/authz/` otherwise.
+- Set `enabled = true` under `[authz]` in its configuration. Ward looks nobody up for atoll otherwise: whoever wants a sandbox gets a 503, and atoll's log names the setting.
 - Turn on the platform identity, and give atoll its own under `[identity]`. Without it, atoll shares Ward's public rate limit of 60 calls a minute.
 - Give the role `sandbox_builder` to the users and machines that may have sandboxes: in the app, and in the organization when they act in one.
 

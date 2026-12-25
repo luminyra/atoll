@@ -155,14 +155,14 @@ func (w *world) database(name string) (*sql.DB, string, error) {
 	return db, u.String(), err
 }
 
-// wardSource returns the directory of the workspace's ward, or of its latest
-// release outside it.
+// wardSource returns the directory of the workspace's ward, or outside it of
+// the ward on main: atoll needs its authz.enabled.
 func wardSource() (string, error) {
 	const module = "github.com/luminyra/ward"
 	if dir, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", module).Output(); err == nil {
 		return strings.TrimSpace(string(dir)), nil
 	}
-	out, err := exec.Command("go", "mod", "download", "-json", module+"@latest").Output()
+	out, err := exec.Command("go", "mod", "download", "-json", module+"@main").Output()
 	if err != nil {
 		return "", fmt.Errorf("find ward: %w", err)
 	}
@@ -252,7 +252,7 @@ func (w *world) start() error {
 	w.issuer = "http://" + addr
 	if w.wardProcess, err = w.spawn(wardBinary, []string{
 		"WARD_ISSUER=" + w.issuer, "WARD_HTTP_ADDR=" + addr, "WARD_GRPC_ADDR=" + port(), "WARD_INTERNAL_ADDR=" + internal,
-		"WARD_DATABASE_URL=" + wardURL, "WARD_COFFER_ORIGIN=http://127.0.0.1:9", "WARD_SMTP_ADDR=127.0.0.1:9", "WARD_SMTP_FROM=ward@example.com",
+		"WARD_DATABASE_URL=" + wardURL, "WARD_AUTHZ_ENABLED=true", "WARD_SMTP_ADDR=127.0.0.1:9", "WARD_SMTP_FROM=ward@example.com",
 		"WARD_RATE_LIMITS_CLIENT_IP=6000/1m burst=1000",
 		"WARD_TOKENS_SIGNING_KEYS=" + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 	}); err != nil {

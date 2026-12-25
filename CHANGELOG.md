@@ -39,7 +39,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - `atoll verify` fails if sandboxes reach their name servers, which OpenSandbox opens on every port. Name public ones in `network.hosts`.
 - `probe_image` defaults to a digest.
 - Commands no longer appear in Docker's logs. A directory of more than 5000 entries, or whose list is over 1 MiB, is refused.
-- atoll checks tokens with Ward's public keys, and asks Ward only for creations and extensions. Machines may call. It needs a ward with `POST /v1/authz/principals`.
+- atoll checks tokens with Ward's public keys, and asks Ward only for creations and extensions. Machines may call. It needs a ward with `authz.enabled`, which takes the place of `coffer_origin`: no Coffer is needed. While that is off, creations and extensions are answered with 503, and the log says why.
 - Every sandbox has a network policy. It is ready only once the policy is in force, which is checked again every 30 seconds; without it, the sandbox is deleted. While a failed check is repeated, calls wait up to ten seconds instead of failing.
 - A sandbox is ready only once its agent answers, so that the first command does not fail. One that never does ends as `unreachable`.
 - `atoll verify` warns of an agent that keeps memory of every request, as OpenSandbox's `execd:v1.1.0` does. Use `execd:release-1.3.0`.
