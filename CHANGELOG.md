@@ -55,6 +55,11 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 
 - After a restart of PostgreSQL the first requests no longer fail with an internal error: atoll does not use a pooled connection that the server has closed, with the driver of `cask/postgres`, and begins a transaction again when its connection is lost meanwhile.
 
+### Security
+
+- The configuration that atoll logs as it starts hides `ward.events.nats.url`, which it showed with its password, and the user, password and query of any other address. An error about the configuration no longer quotes a value that is malformed or lacks its quotation marks, which may be a secret.
+- **Breaking:** `telemetry.otlp_endpoint` must be `host:port` or a gRPC target such as `dns:///collector:4317`; one with `http://`, `https://` or a password is refused at the start, without quoting it. A `ward.events.nats.url` needs a scheme or a port, as in `nats://nats` or `nats:4222`: a password in its place was looked up as the name of a server, and the log told it.
+
 ## [0.9.0] - 2026-12-23
 
 Released as `v0.9.0`.
