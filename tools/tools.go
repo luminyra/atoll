@@ -10,9 +10,11 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/luminyra/keel"
+	"github.com/luminyra/loom"
 
 	atoll "github.com/luminyra/atoll/sdk"
 )
@@ -40,7 +43,7 @@ type Options struct {
 	OnError func(ctx context.Context, tool string, err error)
 }
 
-// All returns every tool. Relative paths and commands start from the agent's
+// All returns every tool but Preview. Relative paths and commands start from the agent's
 // Dir, which must name a directory of the sandbox, such as /work, and not
 // one of the machine the agent runs on.
 func All(o Options) []keel.Tool { return append(Shell(o), Files(o)...) }
@@ -135,12 +138,13 @@ func (a readArgs) Validate() error {
 func (t *readTool) Spec() keel.ToolSpec {
 	return keel.ToolSpec{
 		Name: "Read",
-		Description: `Reads a text file of the sandbox.
+		Description: `Reads a file of the sandbox.
 
 - file_path may be absolute or relative to the working directory.
 - By default it reads up to 2000 lines from the start. For long files, pass offset (the 1-based line to start at) and limit (the number of lines).
 - Lines longer than 2000 characters are cut. The output is numbered like cat -n: line number, a tab, then the line. The numbers and the tab are not part of the file.
-- It cannot read directories, images or other binary files; use Bash for them.
+- It reads PNG, JPEG, GIF and WebP images and shows them to you.
+- It cannot read directories or other binary files; use Bash for them.
 - Read a file before editing or overwriting it with Edit or Write.`,
 		Schema: []byte(`{"type":"object","properties":{` +
 			`"file_path":{"type":"string","description":"The path of the file to read"},` +
@@ -171,6 +175,9 @@ func (t *readTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error
 	b, err := t.o.content(ctx, "Read", p, real)
 	if err != nil {
 		return keel.Result{}, err
+	}
+	if want := imageTypes[strings.ToLower(path.Ext(p))]; want {
+		return t.image(call, p, real, b)
 	}
 	if !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
 		return keel.Result{}, fmt.Errorf("%s is not UTF-8 text", p)
@@ -204,6 +211,39 @@ func (t *readTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error
 		fmt.Fprintf(&out, "\n[Showing lines %d-%d of %d. Use offset=%d to continue.]\n", start, end, len(lines), end+1)
 	}
 	return keel.Text(out.String()), nil
+}
+
+// The images that models take, by the ends of their names, and the most that
+// one may have.
+var imageTypes = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true}
+
+const maxImage = 5 << 20
+
+// ReadDetails are the details of a Read result that is an image.
+type ReadDetails struct {
+	Path string `json:"path"`
+	// Image is its media type.
+	Image string `json:"image"`
+}
+
+func (t *readTool) image(call *keel.Call, p, real string, b []byte) (keel.Result, error) {
+	if len(b) > maxImage {
+		return keel.Result{}, fmt.Errorf("the image %s is %d bytes, more than the %d bytes Read returns", p, len(b), maxImage)
+	}
+	// By what it is, not by its name: a model's provider refuses the whole
+	// conversation for an image that is none.
+	kind := http.DetectContentType(b)
+	if !slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp"}, kind) {
+		return keel.Result{}, fmt.Errorf("%s is named like an image, but is none", p)
+	}
+	t.o.remember(call, real, b)
+	return keel.Result{
+		Content: []loom.Part{
+			loom.Text(fmt.Sprintf("Image %s (%s, %d bytes):", p, kind, len(b))),
+			{Kind: loom.PartImage, Media: &loom.Media{MIMEType: kind, Data: base64.StdEncoding.EncodeToString(b), Filename: path.Base(p)}},
+		},
+		Details: ReadDetails{Path: p, Image: kind},
+	}, nil
 }
 
 type writeTool struct{ o Options }

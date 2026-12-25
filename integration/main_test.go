@@ -37,6 +37,9 @@ import (
 // image is Alpine 3.23.
 const image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 
+// credential is the password of the credential echo.
+const credential = "acceptance-value"
+
 // w is what the tests run against.
 var w *world
 
@@ -275,12 +278,16 @@ func (w *world) start() error {
 	if err := w.populate(); err != nil {
 		return fmt.Errorf("populate ward: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(w.dir, "credentials.toml"), []byte("echo = \"user:"+credential+"\"\n"), 0o600); err != nil {
+		return err
+	}
 	w.env = []string{
 		"ATOLL_USERS=internal", "ATOLL_ADDR=" + addr, "ATOLL_INTERNAL_ADDR=" + internal, "ATOLL_DATABASE_URL=" + atollURL,
 		"ATOLL_WARD_ORIGIN=" + w.issuer, "ATOLL_AUTH_ISSUER=" + w.issuer, "ATOLL_AUTH_APPS=" + w.apps[0] + "," + w.apps[1],
 		"ATOLL_BACKEND_ID=acceptance", "ATOLL_PROVIDER=docker", "ATOLL_DOCKER_SOCKET=" + w.docker, "ATOLL_DOCKER_PIDS=256",
 		"ATOLL_NETWORK_HOSTS=" + w.host, "ATOLL_NETWORK_NO_PUBLIC_ADDRESS=true", "ATOLL_DISK_SEPARATE_PARTITION=true", "ATOLL_PROBE_IMAGE=" + image, "ATOLL_LEASES_LIMIT=3", "ATOLL_LEASES_RECONCILE=500ms",
 		"ATOLL_COMMANDS_LIMIT=2", "ATOLL_COMMANDS_OUTPUT_MIB=1", "ATOLL_COMMANDS_WATCH=500ms", "ATOLL_FILES_MAX_MIB=1", "ATOLL_DISK_MIN_FREE_MIB=1024",
+		"ATOLL_CREDENTIALS_FILE=" + filepath.Join(w.dir, "credentials.toml"),
 		"ATOLL_PREVIEW_URL=http://*.preview.localhost:" + w.previews[strings.LastIndex(w.previews, ":")+1:], "ATOLL_PREVIEW_ADDR=" + w.previews,
 	}
 	if err := w.serve(); err != nil {
