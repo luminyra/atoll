@@ -17,7 +17,7 @@ isolation = "container"
 # atoll's own test sandboxes: Alpine 3.23, by its digest.
 probe_image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 
-# Ward, whose coffer_origin must be set, or it does not serve /v1/authz/, and
+# Ward, whose authz.enabled must be on, or it looks nobody up for atoll, and
 # whose platform identity must be on, or its public rate limit holds atoll up.
 ward_origin = "https://ward.example.com"
 
