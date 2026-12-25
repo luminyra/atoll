@@ -1,6 +1,6 @@
 # atoll/tools
 
-Tools that let a [keel](https://github.com/luminyra/keel) agent work in an [atoll](https://github.com/luminyra/atoll) sandbox: Bash, BashOutput, KillShell, Read, Write and Edit. The agent runs outside; only its commands and files go in.
+Tools that let a [keel](https://github.com/luminyra/keel) agent work in an [atoll](https://github.com/luminyra/atoll) sandbox: Bash, BashOutput, KillShell, Read, Write, Edit, Glob and Grep. The agent runs outside; only its commands and files go in.
 
 ```sh
 go get github.com/luminyra/atoll/tools@latest
@@ -16,4 +16,5 @@ agent := &keel.Agent{Model: model, Tools: tools.All(tools.Options{Sandbox: box})
 - No command counts as harmless by itself: in the default mode, each needs a rule or an approval. Inside a sandbox of its own, `ModeBypass` may be what you want.
 - Background shells have atoll's command IDs, so a session that is resumed still finds them. They end after `Options.BackgroundTimeout`, an hour by default.
 - When atoll cannot be reached, the model reads only that the service is not available. `Options.OnError` gets the error itself, with atoll's address in it; without it, `slog` does.
+- Glob and Grep leave out `.git`, what `.gitignore` files exclude, and files that a `Read` rule denies. They need `find`, `stat`, `head`, `tr` and `grep` in the image, which Alpine and Debian have. A search runs commands, one search at a time, so it takes one of those that the sandbox runs at once (`commands.limit`). From 200,000 files on it says that it did not see all.
 - Read takes text up to 10 MiB, and no images. Write and Edit want a file read first, and notice when it changed since.

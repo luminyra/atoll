@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/luminyra/keel"
@@ -58,7 +57,7 @@ func (o Options) scope(call *keel.Call, tool, p string) (keel.Scope, error) {
 		if err != nil {
 			return keel.Scope{}, err
 		}
-		if rest, ok := strings.CutPrefix(real, strings.TrimSuffix(at, "/")+"/"); ok {
+		if rest, ok := beneath(real, at); ok {
 			named = path.Join(dir, rest)
 		}
 	}
