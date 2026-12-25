@@ -88,7 +88,7 @@ func (s *Service) PreviewHandler() http.Handler {
 		}
 		ctx, stop := context.WithDeadline(r.Context(), v.Expires)
 		defer stop()
-		go s.watchVisit(ctx, stop, id, s.site.secret(r))
+		go s.watchVisit(ctx, stop, recheck, id, s.site.secret(r))
 		(&httputil.ReverseProxy{
 			Transport:     transport,
 			FlushInterval: -1,
@@ -171,8 +171,8 @@ func (s *Service) admitVisit(w http.ResponseWriter, r *http.Request, id, secret 
 
 // watchVisit ends a request, such as a WebSocket, whose preview was closed or
 // whose sandbox is stopped.
-func (s *Service) watchVisit(ctx context.Context, stop context.CancelFunc, id, secret string) {
-	t := time.NewTicker(recheck)
+func (s *Service) watchVisit(ctx context.Context, stop context.CancelFunc, every time.Duration, id, secret string) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {

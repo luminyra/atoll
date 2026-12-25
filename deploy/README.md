@@ -153,12 +153,12 @@ Each sandbox has a sidecar container that enforces its policy. OpenSandbox gives
 atoll checks tokens with Ward's public keys and asks Ward itself for creations and extensions only. Whoever loses access gets no new sandbox at once, and can use the ones they have until their token expires, 15 minutes by default. **That does not end the sandboxes.** What runs in them goes on, with its network, until they expire: up to 24 hours. Nobody but an operator can end them before, not even their owner once moved to another organization. So, after disabling somebody in Ward:
 
 ```sh
-atoll lease list --actor user_…            # or --tenant APP/org/ORGANIZATION
-atoll lease stop --actor user_…            # or one ID, or --tenant
+atoll lease list --actor 0198c0de-…        # or --tenant APP/org/ORGANIZATION
+atoll lease stop --actor 0198c0de-…        # or one ID, or --tenant
 atoll lease stop --actor machine_…         # for a machine
 ```
 
-The ID of a user starts with `user_`, that of a machine with `machine_`. **If no active sandbox matches, `atoll lease stop` stops nothing and fails** with a status other than 0: the ID may be mistyped, or there is nothing left to stop. `atoll lease list` tells.
+The ID of a user is a UUID, such as `0198c0de-0000-7000-8000-000000000001`, and that of a machine starts with `machine_`. **If no active sandbox matches, `atoll lease stop` stops nothing and fails** with a status other than 0: the ID may be mistyped, or there is nothing left to stop. `atoll lease list` tells.
 
 Disable them in Ward first, or they may start another. Each end is in the audit trail as `lease.stop`, with the operator's name, and the lease's `end_reason` is `operator`. `atoll template revoke` ends every sandbox of a template's version, whoever it belongs to.
 

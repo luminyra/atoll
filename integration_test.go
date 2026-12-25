@@ -1354,6 +1354,11 @@ func TestDeletedWhileApplying(t *testing.T) {
 	if err != nil || left != 0 || len(p.sandboxes) != 0 {
 		t.Errorf("%d rows, %d sandboxes left, %v", left, len(p.sandboxes), err)
 	}
+	// Limits of their own went with them, on record.
+	cleared, err := s.db.List[string](ctx, "SELECT resource_id FROM wake_events WHERE actor_kind='system' AND action='quota.clear'")
+	if err != nil || !slices.Equal(cleared, []string{"app/user/dave"}) {
+		t.Errorf("quotas cleared: %v, %v", cleared, err)
+	}
 }
 
 // TestRealPath asks where paths lead, for the owner of the sandbox alone, and

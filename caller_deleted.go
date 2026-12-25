@@ -48,8 +48,14 @@ func (h callerDeletion) Handle(ctx context.Context, in deleteCaller) (struct{}, 
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return struct{}{}, err
 	}
-	if _, err := db.Exec(ctx, "DELETE FROM quotas WHERE tenant=@own", args); err != nil {
+	own, err := db.List[string](ctx, "DELETE FROM quotas WHERE tenant=@own RETURNING tenant", args)
+	if err != nil {
 		return struct{}{}, err
+	}
+	for _, tenant := range own {
+		if err := h.s.record(ctx, "", "quota.clear", "tenant", tenant, map[string]any{"reason": "caller_deleted"}); err != nil {
+			return struct{}{}, err
+		}
 	}
 	ended, err := db.List[lease](ctx, `UPDATE leases SET desired='gone',end_reason='revoked'
  WHERE actor=@id AND starts_with(tenant,@app||'/') AND desired='running' AND actual<>'gone' RETURNING `+columns, args)
