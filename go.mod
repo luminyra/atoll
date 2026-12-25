@@ -32,7 +32,7 @@ require (
 	github.com/luminyra/trans v0.8.0
 	github.com/luminyra/veto v0.4.0
 	github.com/luminyra/wake v0.3.0
-	github.com/luminyra/ward/authz v0.2.0
+	github.com/luminyra/ward/authz v0.2.1-0.20261225141324-01c162e0fea8
 	github.com/luminyra/ward/event v0.4.1-0.20261225133140-7dfcd8f5d6c0
 	github.com/luminyra/ward/sdk v0.10.1-0.20261225133140-7dfcd8f5d6c0
 	github.com/luminyra/writ v0.5.0
