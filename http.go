@@ -37,7 +37,7 @@ func (s *Service) Handler() http.Handler {
 			if !ok || token == "" {
 				return errs.New("no bearer token", trans.Status(trans.Unauthenticated))
 			}
-			for _, name := range []string{"id", "cid"} {
+			for _, name := range []string{"id", "cid", "pid"} {
 				if err := pathID(r, name); err != nil {
 					return problem(err)
 				}
@@ -169,6 +169,26 @@ func (s *Service) endpoints() map[string]endpoint {
 		"GET /v1/leases/{id}/files/real": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
 			p, err := s.RealPath(r.Context(), t, r.PathValue("id"), r.URL.Query().Get("path"))
 			return map[string]string{"path": p}, err
+		},
+		"POST /v1/leases/{id}/previews": func(w http.ResponseWriter, r *http.Request, t string) (any, error) {
+			var in struct {
+				Port       int   `json:"port"`
+				TTLSeconds int64 `json:"ttl_seconds"`
+			}
+			if err := decode(w, r, &in); err != nil {
+				return nil, err
+			}
+			if in.TTLSeconds < 0 || in.TTLSeconds > 86400 {
+				in.TTLSeconds = -1
+			}
+			return s.Preview(r.Context(), t, r.PathValue("id"), in.Port, time.Duration(in.TTLSeconds)*time.Second)
+		},
+		"GET /v1/leases/{id}/previews": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
+			list, err := s.Previews(r.Context(), t, r.PathValue("id"))
+			return map[string]any{"previews": list}, err
+		},
+		"DELETE /v1/leases/{id}/previews/{pid}": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
+			return nil, s.ClosePreview(r.Context(), t, r.PathValue("id"), r.PathValue("pid"))
 		},
 	}
 }

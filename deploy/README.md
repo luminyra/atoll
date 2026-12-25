@@ -98,6 +98,18 @@ After that atoll asks the backend for the policy of each sandbox, before anyone 
 
 Keep the login that runs the operators' commands apart from the one that atoll serves with: its name is what the audit trail shows.
 
+### Previews
+
+A preview is a link to a port of a sandbox, such as a development server's. They are off until you set `preview.url`, and a template must say `previews = true`. They need:
+
+- **A domain with nothing else on it**, such as `*.preview.example.net`: a DNS record for all names beneath it that leads to the proxy, and a certificate for them. The pages are the sandboxes'. On a domain of your other sites they could set cookies for those.
+- **A proxy that serves TLS** and passes requests for these names on to `preview.addr`, 127.0.0.1:9150, with the `Host` header as it came, WebSockets, and no cache. It must not log the query of `/.atoll/open`, which holds the secret of a link.
+- **OpenSandbox on the same machine.** atoll reaches the ports where Docker publishes them on loopback.
+
+Each preview has a name of its own. The link sets a cookie for that name only, and the sandbox does not see it. Try it on your own machine with `url = "http://*.localhost:9150"`.
+
+**Whoever has a link gets in**, without signing in to Ward, until it expires, a day at most, is closed, or the sandbox ends. It also stays open when its maker loses access: end their sandboxes, as [below](#access). **A preview is a way out for data**, whatever the template's network: the page runs in the visitor's browser and can send what the sandbox knows anywhere. Nothing is logged of the visits.
+
 ## 5. Before going live
 
 None of this has been done for you: the tests ran on a Mac. Do it on the Linux machine that will serve, with its final configuration.
@@ -110,6 +122,7 @@ None of this has been done for you: the tests ran on a Mac. Do it on the Linux m
 - [ ] Scan the machine from another one while a sandbox runs. No port of a sandbox may answer.
 - [ ] Check that OpenSandbox listens on loopback only, and that nobody but operators can log in.
 - [ ] Turn on the platform identity between atoll and Ward, and create a sandbox through it. This has not been tested together.
+- [ ] If you serve previews: open one through the proxy from another machine, with a page that uses a WebSocket. Check that a second browser without the link gets a 401, and that port 9150 does not answer from outside. The proxy has not been tested.
 - [ ] Check the firewall rules above, if you use them. They have not been tested.
 
 Later, after every change of the agent's, the sidecar's or the probe image, run `atoll verify` again by hand. atoll does not notice such a change.

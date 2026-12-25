@@ -364,3 +364,41 @@ func TestSandboxes(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestPreviews(t *testing.T) {
+	var calls atomic.Int32
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/leases/s1/previews":
+			b, _ := io.ReadAll(r.Body)
+			if calls.Add(1) > 1 {
+				hangUp(w)
+				return
+			}
+			if string(b) != `{"port":3000,"ttl_seconds":60}` {
+				t.Errorf("%s", b)
+			}
+			write(w, 200, `{"id":"p","port":3000,"url":"https://p.preview.example/","expires_at":"2030-01-01T00:00:00Z"}`)
+		case "GET /v1/leases/s1/previews":
+			write(w, 200, `{"previews":[{"id":"p","port":3000}]}`)
+		case "DELETE /v1/leases/s1/previews/p":
+			w.WriteHeader(204)
+		default:
+			t.Errorf("%s %s", r.Method, r.URL)
+		}
+	})
+	s := c.Sandbox("s1")
+	if p, err := s.Preview(t.Context(), 3000, time.Minute); err != nil || p.ID != "p" || p.URL == "" || p.ExpiresAt.Year() != 2030 {
+		t.Errorf("%+v %v", p, err)
+	}
+	// A link that got lost is not made again.
+	if _, err := s.Preview(t.Context(), 3000, 0); err == nil || calls.Load() != 2 {
+		t.Errorf("%d calls, %v", calls.Load(), err)
+	}
+	if l, err := s.Previews(t.Context()); err != nil || len(l) != 1 || l[0].Port != 3000 {
+		t.Error(l, err)
+	}
+	if err := s.ClosePreview(t.Context(), "p"); err != nil {
+		t.Error(err)
+	}
+}

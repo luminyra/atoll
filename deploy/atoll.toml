@@ -57,6 +57,12 @@ output_mib = 64 # of a command
 [files]
 max_mib = 512
 
+# Links to programs in the sandboxes, for browsers, of templates with previews =
+# true. README.md says what the domain and the proxy in front need.
+# [preview]
+# url = "https://*.preview.example.net"
+# addr = "127.0.0.1:9150"
+
 [disk]
 # Set this once Docker's data has a partition of its own. Without it atoll hands
 # out no sandboxes: Docker limits neither volumes nor logs, so that one sandbox

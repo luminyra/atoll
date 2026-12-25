@@ -126,6 +126,11 @@ type Config struct {
 	// readings. It needs sh, nc, wget, ip and df, as Alpine has. Empty uses
 	// DefaultProbeImage.
 	ProbeImage string
+	// PreviewURL is where PreviewHandler is reached, such as
+	// https://*.preview.example.com, each preview at a name of its own. Empty
+	// serves none. It must be https, or http beneath localhost. Provider must
+	// implement isle.Porter.
+	PreviewURL string
 	Limits     Limits
 	// Disk watches the free space of the machine; its zero value does not.
 	Disk Disk
@@ -180,6 +185,10 @@ type Service struct {
 	// names them.
 	denied     []netip.Prefix
 	deniedHash string
+
+	// site and ports are nil without previews.
+	site  *previewSite
+	ports isle.Porter
 
 	once  sync.Once
 	cases cases
@@ -238,6 +247,17 @@ func newService(db *cask.DB, c Config) (*Service, error) {
 		c.ProbeImage = DefaultProbeImage
 	}
 	s := &Service{db: db, c: c}
+	if c.PreviewURL != "" {
+		site, err := parsePreviewURL(c.PreviewURL)
+		if err != nil {
+			return nil, err
+		}
+		ports, ok := c.Provider.(isle.Porter)
+		if !ok {
+			return nil, isle.ErrUnsupported
+		}
+		s.site, s.ports = &site, ports
+	}
 	s.denied = append(isle.Internal(), c.Hosts...)
 	names := make([]string, len(s.denied))
 	for i, p := range s.denied {

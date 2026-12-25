@@ -42,6 +42,7 @@ var w *world
 
 type world struct {
 	dir, issuer, origin, ready, sandboxes, key string
+	previews                                   string // the address of the previews
 	host                                       string // this machine's address
 	env                                        []string
 	wardDB, atollDB                            *sql.DB
@@ -268,7 +269,7 @@ func (w *world) start() error {
 	}
 	w.host = c.LocalAddr().(*net.UDPAddr).IP.String()
 	c.Close()
-	addr, internal = port(), port()
+	addr, internal, w.previews = port(), port(), port()
 	w.origin, w.ready = "http://"+addr, "http://"+internal+"/readyz"
 
 	if err := w.populate(); err != nil {
@@ -280,6 +281,7 @@ func (w *world) start() error {
 		"ATOLL_BACKEND_ID=acceptance", "ATOLL_PROVIDER=opensandbox", "ATOLL_ORIGIN=" + w.sandboxes, "ATOLL_PROVIDER_KEY=" + w.key,
 		"ATOLL_NETWORK_HOSTS=" + w.host, "ATOLL_NETWORK_NO_PUBLIC_ADDRESS=true", "ATOLL_DISK_SEPARATE_PARTITION=true", "ATOLL_PROBE_IMAGE=" + image, "ATOLL_LEASES_LIMIT=3", "ATOLL_LEASES_RECONCILE=500ms",
 		"ATOLL_COMMANDS_LIMIT=2", "ATOLL_COMMANDS_OUTPUT_MIB=1", "ATOLL_COMMANDS_WATCH=500ms", "ATOLL_FILES_MAX_MIB=1", "ATOLL_DISK_MIN_FREE_MIB=1024",
+		"ATOLL_PREVIEW_URL=http://*.preview.localhost:" + w.previews[strings.LastIndex(w.previews, ":")+1:], "ATOLL_PREVIEW_ADDR=" + w.previews,
 	}
 	if err := w.serve(); err != nil {
 		return err

@@ -41,7 +41,7 @@ type Options struct {
 	// Lookup reads the environment; nil means os.LookupEnv.
 	Lookup func(string) (string, bool)
 	// Started, when set, is called once every listener accepts, with the
-	// bound address of each: "api" and "internal".
+	// bound address of each: "api", "internal" and "preview".
 	Started func(map[string]net.Addr)
 }
 
@@ -275,6 +275,16 @@ func newService(c *ioc.Container) (*Service, error) {
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
 		TLSConfig:    m.identity.ServerTLS(),
 	}
+	// Previews stream for as long as they like, so only the headers have a
+	// deadline, and a shutdown ends those that are open.
+	open, hangUp := context.WithCancel(context.Background())
+	previews := &http.Server{
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       time.Minute,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
+		BaseContext:       func(net.Listener) context.Context { return open },
+	}
+	previews.RegisterOnShutdown(hangUp)
 	if m.identity != nil {
 		lifecycle.Add(srv.Worker("identity", m.identity.Run))
 	}
@@ -304,12 +314,18 @@ func newService(c *ioc.Container) (*Service, error) {
 		}
 		// Outermost, so that the access log records the server span.
 		api.Handler = ins.HTTP(handler)
+		previews.Handler = s.PreviewHandler()
 		return nil
 	}, nil))
 	lifecycle.Add(srv.Hook("reconciler", scheduler.Start, scheduler.Shutdown))
 	server := srv.HTTP(cfg.Addr, api)
 	addrs["api"] = server.Addr
 	lifecycle.Add(srv.Serve("api", server))
+	if cfg.Preview.URL != "" {
+		server := srv.HTTP(cfg.Preview.Addr, previews)
+		addrs["preview"] = server.Addr
+		lifecycle.Add(srv.Serve("preview", server))
+	}
 	if m.announcer != nil {
 		lifecycle.Add(srv.Serve("announce", m.announcer))
 	}

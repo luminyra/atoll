@@ -13,6 +13,7 @@ Short-lived sandboxes for the people and agents of your [Ward](https://github.co
 - **Templates with versions.** Image, size, lifetime, network and who may use it. A new version serves new sandboxes; those that run keep theirs. Roll back, disable, or revoke a version with its sandboxes.
 - **Long commands.** They run in the background and outlive the caller and atoll itself. Read the output from any position, wait, or cancel a command with its children.
 - **Files.** Upload, download, list and remove, up to 512 MiB each.
+- **Previews.** A link opens a web page that a program in the sandbox serves, WebSockets included, for a browser and for a limited time. Templates allow them, and they are off by default.
 - **Networks closed by default.** A template opens single domains or the public Internet; never an internal network, the machine or another sandbox. No sandbox is handed out before `atoll verify` has shown that this holds, nor before its own policy is in force.
 - **Quotas** on sandboxes, CPUs and memory, for each organization or person and for the whole machine.
 - **No leaks.** Every sandbox is a lease in PostgreSQL. A creation or a command is never repeated after a crash, and a place in the quota is free again only when the sandbox is known to be gone, or cannot be there any more.
@@ -38,7 +39,7 @@ result, err := cmd.Wait(ctx)
 
 `machine` is a `MachineTokens` of [ward/sdk](https://github.com/luminyra/ward/tree/main/sdk), which signs a machine in; a user's access token works as well.
 
-A [keel](https://github.com/luminyra/keel) agent works in the sandbox with the [tools](tools) Bash, BashOutput, KillShell, Read, Write and Edit, while it runs outside itself. They have the names and arguments of keel's own, so its permission rules hold for them:
+A [keel](https://github.com/luminyra/keel) agent works in the sandbox with the [tools](tools) Bash, BashOutput, KillShell, Read, Write, Edit, Glob and Grep, while it runs outside itself. They have the names and arguments of keel's own, so its permission rules hold for them:
 
 ```go
 import "github.com/luminyra/atoll/tools"
@@ -64,6 +65,8 @@ Every request carries `Authorization: Bearer` and a Ward access token. Errors ar
 | `PUT`, `GET`, `DELETE /v1/leases/{id}/files?path=/work/a` | Write, read, remove a file |
 | `GET /v1/leases/{id}/files/list?dir=/work` | What a directory holds, up to 5000 entries |
 | `GET /v1/leases/{id}/files/real?path=/work/a` | Where a path leads: `{"path"}`, without symbolic links |
+| `POST /v1/leases/{id}/previews` | A link to a port: `{"port","ttl_seconds"}`, an hour by default, answers `{"id","url","expires_at"}`. Whoever has the `url` gets in |
+| `GET /v1/leases/{id}/previews`, `DELETE …/previews/{pid}` | The open links, without their URLs; close one |
 
 ```sh
 base=http://127.0.0.1:9148/v1/leases; auth="Authorization: Bearer $WARD_TOKEN"

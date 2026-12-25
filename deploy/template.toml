@@ -18,5 +18,9 @@ max_ttl = "8h"
 domains = ["pypi.org", "files.pythonhosted.org"]
 # public = true # the whole Internet instead
 
+# Lets callers make links to programs in the sandbox, for browsers. Whoever has a
+# link sees what the program shows.
+# previews = true
+
 # Who may use it: a Ward app, or one organization of it as "APP/ORGANIZATION".
 allow = ["01a2a2b4-0000-7000-8000-000000000000"]
