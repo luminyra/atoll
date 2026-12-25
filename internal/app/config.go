@@ -11,6 +11,8 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +22,8 @@ import (
 	"github.com/luminyra/conf"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/disc/consul"
+	dovenats "github.com/luminyra/dove/nats"
+	"github.com/luminyra/hail"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/isle/opensandbox"
 	"github.com/luminyra/obs/telemetry"
@@ -93,6 +97,108 @@ type Config struct {
 	// Identity is atoll's identity among the platform's services: the API
 	// serves mutual TLS with it, and atoll calls Ward with it.
 	Identity workload.Config `toml:"identity" env:"IDENTITY"`
+	// Ward is how atoll hears of the users and machines whom Ward deletes,
+	// to end their sandboxes.
+	Ward Ward `toml:"ward" env:"WARD"`
+}
+
+// Ward receives Ward's events of deletions, over NATS, by webhook, or both:
+// an event that comes twice is acted on once.
+type Ward struct {
+	Events  WardEvents  `toml:"events" env:"EVENTS"`
+	Webhook WardWebhook `toml:"webhook" env:"WEBHOOK"`
+}
+
+// WardEvents reads user.deleted and machine.deleted from Ward's stream in
+// NATS JetStream.
+type WardEvents struct {
+	Enabled bool `toml:"enabled" env:"ENABLED" usage:"end the sandboxes of whom Ward deletes, as its events in NATS tell"`
+	// NATS is Ward's NATS. atoll connects in the background, so that it
+	// starts without it.
+	NATS          dovenats.Connection `toml:"nats" env:"NATS"`
+	Stream        string              `toml:"stream" env:"STREAM" default:"WARD_EVENTS" usage:"Ward's stream"`
+	SubjectPrefix string              `toml:"subject_prefix" env:"SUBJECT_PREFIX" default:"ward.events" usage:"Ward's nats.subject_prefix"`
+	// Group names the durable consumer that atoll's replicas share.
+	Group string `toml:"group" env:"GROUP" default:"atoll" usage:"name of atoll's durable consumer"`
+}
+
+// WardWebhook receives the same events as webhooks on the internal listener,
+// for a deployment where atoll does not reach Ward's NATS.
+type WardWebhook struct {
+	Path string `toml:"path" env:"PATH" default:"/hooks/ward" usage:"where Ward posts, on the internal listener"`
+	// Secrets are the whsec_ secrets of webhooks that take the events of
+	// every app atoll serves.
+	Secrets []string `toml:"secrets" env:"SECRETS" secret:"true" usage:"whsec_ secrets of Ward's webhooks for every app; one turns the webhook on"`
+	// AppSecrets are the whsec_ secrets of each app's own webhooks, by app
+	// ID.
+	AppSecrets map[string][]string `toml:"app_secrets" secret:"true" usage:"whsec_ secrets of each app's own webhooks, by app ID"`
+}
+
+// configured reports whether there is a secret.
+func (w WardWebhook) configured() bool { return len(w.Secrets)+len(w.AppSecrets) > 0 }
+
+// hookPath is a path that is no pattern of http.ServeMux.
+var hookPath = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+func (c Config) validateWard() error {
+	e, h := c.Ward.Events, c.Ward.Webhook
+	return veto.All(
+		veto.When(e.Enabled, veto.All(
+			veto.Field("ward.events.nats.url", e.NATS.URL, veto.Required),
+			veto.Field("ward.events.stream", e.Stream, veto.Required),
+			veto.Field("ward.events.subject_prefix", e.SubjectPrefix, func(s string) error {
+				if s == "" || strings.ContainsAny(s, " *>") {
+					return veto.Fail("SUBJECT", "must be a NATS subject without wildcards")
+				}
+				return nil
+			}),
+			veto.Field("ward.events.group", e.Group, func(s string) error {
+				if s == "" || strings.ContainsAny(s, " .*>") {
+					return veto.Fail("GROUP", "must be a name without spaces, dots and wildcards")
+				}
+				return nil
+			}),
+		)),
+		veto.When(h.configured(), veto.All(
+			veto.Field("ward.webhook.path", h.Path, func(s string) error {
+				if !hookPath.MatchString(s) || slices.Contains([]string{"/livez", "/readyz", "/metrics"}, s) {
+					return veto.Fail("PATH", "must be a path of its own on the internal listener, such as /hooks/ward")
+				}
+				return nil
+			}),
+			veto.Field("internal.disabled", c.Internal.Disabled, func(off bool) error {
+				if off {
+					return veto.Fail("WEBHOOK", "leaves ward.webhook without its listener")
+				}
+				return nil
+			}),
+			veto.Field("ward.webhook.secrets", h.Secrets, whsec),
+			veto.Field("ward.webhook.app_secrets", h.AppSecrets, func(m map[string][]string) error {
+				for app, list := range m {
+					if len(c.Auth.Apps) > 0 && !slices.Contains(c.Auth.Apps, app) {
+						return veto.Fail("APP", "names "+app+", which is not in auth.apps")
+					}
+					if len(list) == 0 {
+						return veto.Fail("SECRET", "has no secret for "+app)
+					}
+					if err := whsec(list); err != nil {
+						return err
+					}
+				}
+				return nil
+			}),
+		)),
+	)
+}
+
+// whsec checks webhook secrets, without naming them.
+func whsec(list []string) error {
+	for _, s := range list {
+		if _, err := hail.ParseSecret(s); err != nil {
+			return veto.Fail("SECRET", "must be whsec_ and base64 of at least 16 bytes")
+		}
+	}
+	return nil
 }
 
 // Auth says whose access tokens atoll takes. It checks them with Ward's
@@ -171,8 +277,8 @@ type Preview struct {
 	Addr string `toml:"addr" env:"ADDR" default:"127.0.0.1:9150" usage:"address of the previews, without TLS; one that is not loopback needs behind_tls_proxy"`
 }
 
-// Internal serves /livez, /readyz and /metrics, which clients must not
-// reach.
+// Internal serves /livez, /readyz and /metrics, and Ward's webhook, which
+// clients must not reach.
 type Internal struct {
 	Addr     string `toml:"addr" env:"ADDR" default:"127.0.0.1:9149" usage:"address of /livez, /readyz and /metrics"`
 	Disabled bool   `toml:"disabled" env:"DISABLED" usage:"serve no internal listener"`
@@ -261,6 +367,7 @@ func (c Config) Validate() error {
 		})),
 		veto.Field("disk.interval", c.Disk.Interval, veto.Min(5*time.Second)),
 		veto.Field("disk.min_free_mib", c.Disk.MinFreeMiB, veto.Min(1)),
+		c.validateWard(),
 	)
 }
 

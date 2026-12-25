@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/luminyra/atoll"
 )
+
+// whsecTest is a webhook secret of zeros.
+var whsecTest = "whsec_" + base64.StdEncoding.EncodeToString(make([]byte, 24))
 
 func env(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
@@ -148,6 +152,14 @@ func TestLoadRejectsUnsafeSettings(t *testing.T) {
 		{"previews for everybody", map[string]string{"PREVIEW_URL": "https://*.preview.example", "PREVIEW_ADDR": ":9150"}, "behind_tls_proxy"},
 		{"previews behind a proxy", map[string]string{"PREVIEW_URL": "https://*.preview.example", "PREVIEW_ADDR": ":9150", "BEHIND_TLS_PROXY": "true"}, ""},
 		{"previews of a remote origin", map[string]string{"PREVIEW_URL": "https://*.preview.example", "ORIGIN": "https://sandbox.example", "ALLOW_REMOTE_ORIGIN": "true"}, "needs an origin on loopback"},
+		{"events without NATS", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": ""}, "ward.events.nats.url"},
+		{"events", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": "nats://127.0.0.1"}, ""},
+		{"events of a pattern", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": "nats://127.0.0.1", "WARD_EVENTS_SUBJECT_PREFIX": "ward.*"}, "ward.events.subject_prefix"},
+		{"a group with a dot", map[string]string{"WARD_EVENTS_ENABLED": "true", "WARD_EVENTS_NATS_URL": "nats://127.0.0.1", "WARD_EVENTS_GROUP": "a.b"}, "ward.events.group"},
+		{"a webhook", map[string]string{"WARD_WEBHOOK_SECRETS": whsecTest}, ""},
+		{"a webhook with a weak secret", map[string]string{"WARD_WEBHOOK_SECRETS": "whsec_c2hvcnQ="}, "ward.webhook.secrets"},
+		{"a webhook at /metrics", map[string]string{"WARD_WEBHOOK_SECRETS": whsecTest, "WARD_WEBHOOK_PATH": "/metrics"}, "ward.webhook.path"},
+		{"a webhook without a listener", map[string]string{"WARD_WEBHOOK_SECRETS": whsecTest, "INTERNAL_DISABLED": "true"}, "internal.disabled"},
 		{"every address with an identity", map[string]string{"ADDR": ":9148", "IDENTITY_ENABLED": "true", "IDENTITY_CERT_FILE": "c", "IDENTITY_KEY_FILE": "k", "IDENTITY_CA_FILE": "a"}, ""},
 	} {
 		vars := map[string]string{
@@ -166,6 +178,27 @@ func TestLoadRejectsUnsafeSettings(t *testing.T) {
 		}
 		if c, err := cfg.controller(); err != nil || c.Local != !cfg.AllowRemoteOrigin {
 			t.Errorf("%s: local %v, %v", tc.name, c.Local, err)
+		}
+	}
+}
+
+// TestAppSecrets: each app may have webhooks of its own, if atoll serves it.
+func TestAppSecrets(t *testing.T) {
+	good := Config{Auth: Auth{Apps: []string{"a"}}}
+	for _, tc := range []struct {
+		apps map[string][]string
+		want string
+	}{
+		{map[string][]string{"a": {whsecTest}}, ""},
+		{map[string][]string{"b": {whsecTest}}, "names b"},
+		{map[string][]string{"a": {}}, "no secret for a"},
+		{map[string][]string{"a": {"hunter2"}}, "whsec_ and base64"},
+	} {
+		c := good
+		c.Ward.Webhook = WardWebhook{Path: "/hooks/ward", AppSecrets: tc.apps}
+		err := c.validateWard()
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) || err != nil && strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%v: %v", tc.apps, err)
 		}
 	}
 }

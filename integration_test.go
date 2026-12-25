@@ -1212,6 +1212,150 @@ func TestStopLeases(t *testing.T) {
 	}
 }
 
+// TestCallerDeleted: the sandboxes of whom Ward deleted end, wherever they
+// are in their making, their places are free once the provider confirmed it,
+// and no token gets them another. Everybody else keeps theirs.
+func TestCallerDeleted(t *testing.T) {
+	ctx, at := t.Context(), time.Now()
+	p := newFake()
+	s := ready(t, p, Config{Limits: Limits{Leases: 3}})
+	running := begin(t, s, "alice", "running")
+	stopped := begin(t, s, "alice", "stopped")
+	if err := s.Stop(ctx, "alice", stopped.ID); err != nil {
+		t.Fatal(err)
+	}
+	moved := begin(t, s, "moved", "one") // alice in another organization
+	bob, mallory, agent := begin(t, s, "bob", "one"), begin(t, s, "mallory", "one"), begin(t, s, "agent", "one")
+	launch(t, s, "alice", running.ID, "k")
+	// One whose creation has no answer yet, and one that only waits.
+	p.change(func() { p.loseCreate = true })
+	lost, err := s.Apply(ctx, "moved", "lost", Order{Template: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sweep(ctx); !errors.Is(err, isle.ErrUnknown) {
+		t.Fatal(err)
+	}
+	p.change(func() { p.loseCreate = false })
+	queued, err := s.Apply(ctx, "moved", "queued", Order{Template: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := p.created
+
+	for _, in := range [][2]string{{"", "alice"}, {"app", ""}} {
+		if err := s.CallerDeleted(ctx, in[0], in[1], at); !errors.Is(err, isle.ErrInvalid) {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	// Told twice at once, and once more.
+	told := make(chan error, 2)
+	for range 2 {
+		go func() { told <- s.CallerDeleted(ctx, "app", "alice", at) }()
+	}
+	if err := errors.Join(<-told, <-told, s.CallerDeleted(ctx, "app", "alice", at.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []struct{ token, id, reason string }{
+		{"alice", running.ID, "revoked"}, {"alice", stopped.ID, "stopped"}, {"moved", moved.ID, "revoked"}, {"moved", lost.ID, "revoked"}, {"moved", queued.ID, "revoked"},
+	} {
+		if got, err := s.Get(ctx, l.token, l.id); err != nil || got.State != "stopping" && got.State != "ended" || got.EndReason != l.reason {
+			t.Errorf("%+v: %+v, %v", l, got, err)
+		}
+	}
+	if _, err := s.Start(ctx, "alice", running.ID, "late", Run{Command: "true"}); !errors.Is(err, ErrStale) {
+		t.Errorf("a command: %v", err)
+	}
+	if _, err := s.Extend(ctx, "alice", running.ID, 30*time.Minute); !errors.Is(err, ErrStale) {
+		t.Errorf("an extension: %v", err)
+	}
+	// Neither a new request nor the replay of an old one is admitted.
+	for _, key := range []string{"new", "running"} {
+		for _, token := range []string{"alice", "moved"} {
+			if _, err := s.Apply(ctx, token, key, Order{Template: "build"}); !errors.Is(err, ErrDenied) {
+				t.Errorf("%s, %s: %v", token, key, err)
+			}
+		}
+	}
+
+	// While the provider does not delete, the places stay taken: the
+	// organization has bob's, the machine's and alice's.
+	p.change(func() { p.deleteErr = isle.ErrUnknown })
+	if err := s.Sweep(ctx); !errors.Is(err, isle.ErrUnknown) {
+		t.Fatal(err)
+	}
+	state(t, s, "alice", running.ID, "stopping")
+	if _, err := s.Apply(ctx, "bob", "two", Order{Template: "build"}); !errors.Is(err, ErrQuota) {
+		t.Errorf("before the sandboxes are gone: %v", err)
+	}
+	p.change(func() { p.deleteErr = nil })
+	sweep(t, s)
+	sweep(t, s)
+	if _, err := s.Apply(ctx, "bob", "two", Order{Template: "build"}); err != nil {
+		t.Errorf("once they are gone: %v", err)
+	}
+	for _, l := range []struct{ token, id string }{{"alice", running.ID}, {"alice", stopped.ID}, {"moved", moved.ID}, {"moved", lost.ID}, {"moved", queued.ID}} {
+		state(t, s, l.token, l.id, "ended")
+	}
+	if len(p.sandboxes) != 3 || p.created != created {
+		t.Errorf("%d sandboxes left, %d created after the deletion", len(p.sandboxes), p.created-created)
+	}
+	state(t, s, "bob", bob.ID, "running")
+	state(t, s, "agent", agent.ID, "running")
+	state(t, s, "mallory", mallory.ID, "running")
+
+	// A machine is deleted like a person.
+	if err := s.CallerDeleted(ctx, "app", "machine_agent", at); err != nil {
+		t.Fatal(err)
+	}
+	if l := state(t, s, "agent", agent.ID, "stopping"); l.EndReason != "revoked" {
+		t.Errorf("%+v", l)
+	}
+	if _, err := s.Apply(ctx, "agent", "new", Order{Template: "build"}); !errors.Is(err, ErrDenied) {
+		t.Errorf("a deleted machine: %v", err)
+	}
+	recorded, err := s.db.List[string](ctx, "SELECT resource_id FROM wake_events WHERE actor_kind='system' AND action IN ('lease.stop','caller.delete') ORDER BY resource_id")
+	want := []string{running.ID, moved.ID, lost.ID, queued.ID, agent.ID, "alice", "machine_agent"}
+	slices.Sort(want)
+	if err != nil || !slices.Equal(recorded, want) {
+		t.Errorf("recorded %v, %v; want %v", recorded, err, want)
+	}
+}
+
+// TestDeletedWhileApplying: of applications that race a deletion, none leaves
+// a sandbox running.
+func TestDeletedWhileApplying(t *testing.T) {
+	ctx := t.Context()
+	p := newFake()
+	s := ready(t, p, Config{Limits: Limits{Leases: 20}})
+	done := make(chan error, 9)
+	for i := range 8 {
+		go func() {
+			_, err := s.Apply(ctx, "dave", fmt.Sprint(i), Order{Template: "build"})
+			if errors.Is(err, ErrDenied) {
+				err = nil
+			}
+			done <- err
+		}()
+	}
+	if err := s.SetQuota(ctx, "op", "app/user/dave", &Quota{Leases: 9, CPU: 9, MemoryMiB: 9999}); err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- s.CallerDeleted(ctx, "app", "dave", time.Now()) }()
+	for range 9 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	for range 3 {
+		sweep(t, s)
+	}
+	left, err := s.db.Get[int](ctx, "SELECT (SELECT count(*) FROM leases WHERE actual<>'gone')+(SELECT count(*) FROM quotas)")
+	if err != nil || left != 0 || len(p.sandboxes) != 0 {
+		t.Errorf("%d rows, %d sandboxes left, %v", left, len(p.sandboxes), err)
+	}
+}
+
 // TestRealPath asks where paths lead, for the owner of the sandbox alone, and
 // takes no answer for a path that is none.
 func TestRealPath(t *testing.T) {

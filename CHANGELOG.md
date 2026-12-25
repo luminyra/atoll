@@ -24,6 +24,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - `GET /v1/leases/{id}/files/real` and the SDK's `RealPath` tell where a path leads.
 - Previews: links to programs that listen in a sandbox, for browsers. `POST /v1/leases/{id}/previews` and the SDK's `Sandbox.Preview` make one, for templates with `previews = true`. They need `preview.url`, a domain of their own with a TLS proxy in front, and are off without it. The schema grows by a migration.
 - The tools Glob and Grep, with the arguments and rules of keel's own.
+- atoll ends the sandboxes of the users and machines whom ward deletes, at once and in every organization of the app, with the reason `revoked`, and admits no others for them. Their places in the quota are free once the backend confirmed that the sandboxes are gone. Turn on `ward.events`, over NATS JetStream, or `ward.webhook`, on the internal listener; it needs a ward whose events are on their app's subject, `ward.events.<app>.<type>`. `Service.CallerDeleted` does the same for programs that embed atoll. The new table `deleted_callers` is in `0001_init.sql`.
 - A deployment guide with samples, in `deploy`, the images by digest and the OpenSandbox server with a hash of all it installs.
 
 ### Changed

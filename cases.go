@@ -66,6 +66,7 @@ type cases struct {
 	disable       writ.Command[disableTemplate, struct{}]
 	revoke        writ.Command[revokeVersion, int]
 	stopLeases    writ.Command[stopLeases, int]
+	deleteCaller  writ.Command[deleteCaller, struct{}]
 	setQuota      writ.Command[setQuota, struct{}]
 	verify        writ.Command[verifyBackend, Verification]
 
@@ -138,6 +139,7 @@ func (s *Service) build() {
 		disable:       writ.NewCommand("templates.Disable", disable{s}, useCase(tx)...),
 		revoke:        writ.NewCommand("templates.Revoke", revoke{s}, useCase(tx)...),
 		stopLeases:    writ.NewCommand("leases.StopMany", stopper{s}, useCase(validate, tx)...),
+		deleteCaller:  writ.NewCommand("callers.Delete", callerDeletion{s}, useCase(validate, tx)...),
 		setQuota:      writ.NewCommand("quotas.Set", quota{s}, useCase(validate, tx)...),
 		verify:        writ.NewCommand("backend.Verify", verify{s}, useCase()...),
 

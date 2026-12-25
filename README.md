@@ -81,6 +81,8 @@ A command ends as `succeeded`, `failed`, `timed_out` or `canceled`, or as `unkno
 
 Creating and extending needs the Ward role `sandbox_builder`, in the app and in the organization the caller acts in, which atoll asks Ward for each time. Everything else needs a valid token of the one who created the sandbox. Whoever loses the role, or is disabled, thus gets no new sandbox at once, and cannot use the old ones once the token expired. **The old ones, and the commands in them, run on until they expire**, up to 24 hours; an operator ends them with `atoll lease stop --actor`.
 
+**Whom Ward deletes loses their sandboxes at once**, in every organization of the app, and so does a deleted machine. atoll hears of it with `[ward.events]`, over NATS JetStream, or `[ward.webhook]`, on the internal listener, or both; without either, it warns at startup, and the sandboxes run on until they expire. The leases end with the reason `revoked`, and their places in the quota are free once the backend confirmed that the sandboxes are gone. No token of theirs gets another sandbox, and the audit trail has `caller.delete` and a `lease.stop` for each. The history of their leases stays, without what ran in them, which atoll never keeps.
+
 ## Operate it
 
 [deploy/README.md](deploy/README.md) goes through a deployment, with samples of every file. In short:
@@ -100,7 +102,7 @@ Known limits, which the deployment guide explains: one sandbox can fill the disk
 
 ## Embed it
 
-`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob` and `DiskJob` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
+`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob` and `DiskJob` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `CallerDeleted` ends the sandboxes of whom Ward deleted. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
 
 ## Test it
 
