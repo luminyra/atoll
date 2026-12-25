@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"uuid"
+
+	"github.com/luminyra/isle"
 )
 
 const (
@@ -228,7 +231,8 @@ func dots(p string) bool {
 
 // rewrite sends a request on to the sandbox as one for localhost: development
 // servers refuse hosts that they do not know.
-func (p previewSite) rewrite(r *httputil.ProxyRequest, target *url.URL, origin string, port int) {
+func (p previewSite) rewrite(r *httputil.ProxyRequest, to isle.Route, origin string, port int) {
+	target := to.URL
 	out, local := r.Out, "localhost:"+strconv.Itoa(port)
 	out.URL.Scheme, out.URL.Host = target.Scheme, target.Host
 	out.URL.Path, out.URL.RawPath = target.Path+r.In.URL.Path, target.Path+r.In.URL.EscapedPath()
@@ -255,6 +259,8 @@ func (p previewSite) rewrite(r *httputil.ProxyRequest, target *url.URL, origin s
 	if len(kept) > 0 {
 		out.Header.Set("Cookie", strings.Join(kept, "; "))
 	}
+	// What the provider asks for, whatever the visitor sent by these names.
+	maps.Copy(out.Header, to.Header)
 }
 
 // nobody is the agent's answer when nothing listens on a port.

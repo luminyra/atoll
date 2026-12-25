@@ -2,7 +2,7 @@
 
 # Atoll
 
-Short-lived sandboxes for the people and agents of your [Ward](https://github.com/luminyra/ward) apps. A caller picks a template that an operator published, gets a sandbox of their own, runs commands and moves files in it, and atoll makes sure that it ends. Sandboxes run in [OpenSandbox](https://github.com/alibaba/OpenSandbox) through [isle](https://github.com/luminyra/isle).
+Short-lived sandboxes for the people and agents of your [Ward](https://github.com/luminyra/ward) apps. A caller picks a template that an operator published, gets a sandbox of their own, runs commands and moves files in it, and atoll makes sure that it ends. Sandboxes run on Docker through [isle](https://github.com/luminyra/isle), with the agent and the network sidecar of [OpenSandbox](https://github.com/alibaba/OpenSandbox).
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/atoll/cover.webp" alt="A red sailboat enters a turquoise lagoon through a gap in the reef." width="640"></p>
 
@@ -102,17 +102,17 @@ atoll review                                 # leases whose sandbox nobody can f
 
 `atoll -h` lists every setting, each a flag, an `ATOLL_` variable or a line of the TOML file. `/livez`, `/readyz` and `/metrics` are on `internal.addr`. The metrics `atoll.leases`, `atoll.lease.start.duration`, `atoll.lease.refusals` and `atoll.disk.free` tell how full it is and why it refuses. With `[discovery]` atoll registers in Consul and finds Ward by name, and with `[identity]` it serves mutual TLS and proves itself to Ward. Operators' changes are recorded, in the transaction that makes them, in a chained audit trail of [wake](https://github.com/luminyra/wake).
 
-Known limits, which the deployment guide explains: one sandbox can fill the disk of all, so Docker's data needs a partition of its own; OpenSandbox asks for no key on the way into a sandbox, so it must listen on loopback, where every local user is root in every sandbox; templates cannot open internal networks; a process that leaves its process group survives a cancel until the sandbox ends.
+Known limits, which the deployment guide explains: one sandbox can fill the disk of all, so Docker's data needs a partition of its own; atoll uses Docker's socket, which makes it root on the machine; templates cannot open internal networks; a process that leaves its process group survives a cancel until the sandbox ends.
 
 ## Embed it
 
-`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob` and `DiskJob` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `CallerDeleted` ends the sandboxes of whom Ward deleted. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
+`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob`, `DiskJob` and `ReapJob` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `CallerDeleted` ends the sandboxes of whom Ward deleted. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
 
 ## Test it
 
 ```sh
 make check                    # unit tests, and the controller on a PostgreSQL in Docker
-sh integration/run.sh -v      # acceptance: real OpenSandbox, Ward, PostgreSQL and a keel agent
+sh integration/run.sh -v      # acceptance: real Docker, Ward, PostgreSQL and a keel agent
 ```
 
-The acceptance tests need [uv](https://docs.astral.sh/uv/), start up to four sandboxes of 128 MiB at a time and take about six minutes. `ATOLL_TEST_LONG=10m sh integration/run.sh -timeout 20m -run TestLongCommand` runs the long command for ten.
+The acceptance tests need Docker 28, start up to four sandboxes of 128 MiB at a time and take about six minutes. `ATOLL_TEST_LONG=10m sh integration/run.sh -timeout 20m -run TestLongCommand` runs the long command for ten.

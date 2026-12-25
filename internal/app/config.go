@@ -26,6 +26,7 @@ import (
 	"github.com/luminyra/hail"
 	"github.com/luminyra/isle"
 	"github.com/luminyra/isle/opensandbox"
+	"github.com/luminyra/isle/opensandbox/docker"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/workload"
@@ -53,8 +54,10 @@ type Config struct {
 	// BackendID distinguishes clusters or accounts that share the same
 	// provider endpoint.
 	BackendID string `toml:"backend_id" env:"BACKEND_ID" required:"true" usage:"ID of the provider cluster or account"`
-	// Provider is the sandbox provider; opensandbox is the only one.
-	Provider string `toml:"provider" env:"PROVIDER" required:"true" usage:"sandbox provider: opensandbox"`
+	// Provider makes the sandboxes: docker, on the Docker Engine of this
+	// machine, or opensandbox, through an OpenSandbox server.
+	Provider string `toml:"provider" env:"PROVIDER" required:"true" usage:"sandbox provider: docker, or opensandbox for a server of it"`
+	Docker   Docker `toml:"docker" env:"DOCKER"`
 	// ProviderKey is the provider's API key or token.
 	ProviderKey string `toml:"provider_key" env:"PROVIDER_KEY" secret:"true" usage:"provider API key"`
 	// Origin is the OpenSandbox server's origin, on loopback. The server's
@@ -201,6 +204,17 @@ func whsec(list []string) error {
 	return nil
 }
 
+// Docker is how the provider docker makes sandboxes.
+type Docker struct {
+	// Socket is the Docker Engine's. Whoever may use it is root.
+	Socket string `toml:"socket" env:"SOCKET" default:"/var/run/docker.sock" usage:"socket of the Docker Engine, for the provider docker"`
+	// AgentImage and SidecarImage are execd and egress of OpenSandbox, which
+	// run in and beside each sandbox. Name others by their digests.
+	AgentImage   string `toml:"agent_image" env:"AGENT_IMAGE" usage:"OpenSandbox's execd by its digest; default that of release-1.3.0"`
+	SidecarImage string `toml:"sidecar_image" env:"SIDECAR_IMAGE" usage:"OpenSandbox's egress by its digest; default that of release-1.3.0"`
+	Pids         int    `toml:"pids" env:"PIDS" default:"1024" usage:"processes of one sandbox"`
+}
+
 // Auth says whose access tokens atoll takes. It checks them with Ward's
 // public keys, without asking Ward each time.
 type Auth struct {
@@ -288,7 +302,7 @@ type Internal struct {
 // Ward's origin, without reporting secret values.
 func (c Config) Validate() error {
 	return veto.All(
-		veto.Field("provider", c.Provider, veto.OneOf("opensandbox")),
+		veto.Field("provider", c.Provider, veto.OneOf("docker", "opensandbox")),
 		veto.When(c.Provider == "opensandbox", veto.Field("origin", c.Origin, veto.Required, func(s string) error {
 			if s != "" && !c.localOrigin() && !c.AllowRemoteOrigin {
 				return veto.Fail("REMOTE_ORIGIN", "must be on loopback: OpenSandbox lets whoever reaches it into the sandboxes without a key; allow_remote_origin confirms a proxy that checks it")
@@ -318,6 +332,21 @@ func (c Config) Validate() error {
 			return nil
 		}),
 		veto.Field("isolation", c.Isolation, veto.OneOf("container", "kata")),
+		veto.When(c.Provider == "docker", veto.Field("isolation", c.Isolation, func(s string) error {
+			if s != "container" {
+				return veto.Fail("ISOLATION", "must be container: the provider docker makes no others")
+			}
+			return nil
+		})),
+		veto.When(c.Provider == "docker", veto.Field("docker.pids", c.Docker.Pids, veto.Min(16))),
+		veto.When(c.Provider == "docker", veto.Field("docker", c.Docker, func(d Docker) error {
+			for _, image := range []string{d.AgentImage, d.SidecarImage} {
+				if image != "" && !strings.Contains(image, "@sha256:") {
+					return veto.Fail("IMAGE", "takes images by their digests, name@sha256:…: they contain the sandboxes")
+				}
+			}
+			return nil
+		})),
 		veto.When(c.Users != "", veto.Field("users", c.Users, func(s string) error {
 			if s != "internal" {
 				return veto.Fail("USERS", "must be internal: atoll does not support running code of external users")
@@ -377,14 +406,20 @@ func loopback(host string) bool {
 	return host == "localhost" || err == nil && a.Unmap().IsLoopback()
 }
 
-// localOrigin reports whether OpenSandbox runs on this machine.
+// localOrigin reports whether the sandboxes run on this machine.
 func (c Config) localOrigin() bool {
+	if c.Provider == "docker" {
+		return true
+	}
 	u, err := url.Parse(c.Origin)
 	return err == nil && loopback(u.Hostname())
 }
 
 // provider returns the configured sandbox provider.
 func (c Config) provider() (atoll.Provider, error) {
+	if c.Provider == "docker" {
+		return docker.New(docker.Config{Socket: c.Docker.Socket, Owner: "atoll", AgentImage: c.Docker.AgentImage, SidecarImage: c.Docker.SidecarImage, Pids: c.Docker.Pids})
+	}
 	return opensandbox.New(c.Origin, c.ProviderKey, "atoll", opensandbox.WithIsolation(c.Isolation))
 }
 

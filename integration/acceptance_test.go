@@ -602,6 +602,21 @@ func TestCrashes(t *testing.T) {
 			abandoned(t, before)
 			continue
 		}
+		if err != nil && strings.HasSuffix(err.Error(), "did not start: failed") {
+			// It died in the middle of the creation. What there was goes.
+			cancel()
+			lost++
+			if err := await("the remains to go", 30*time.Second, func() error {
+				n, err := w.alive()
+				if err == nil && n != before {
+					err = fmt.Errorf("%d sandboxes instead of %d", n, before)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if err != nil {
 			cancel()
 			t.Fatalf("round %d: %v", i, err)

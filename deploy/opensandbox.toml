@@ -5,7 +5,7 @@
 #   OPENSANDBOX_SERVER_API_KEY=... /opt/opensandbox-server/bin/opensandbox-server --config opensandbox.toml
 #
 # The settings that differ from OpenSandbox's own example are marked with !.
-# See README.md for why each matters.
+# See opensandbox.md for why each matters.
 
 [server]
 host = "127.0.0.1"

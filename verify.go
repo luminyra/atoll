@@ -470,6 +470,20 @@ func (s *Service) DiskJob() tick.Job {
 	return tick.Job{Name: "atoll.disk", Schedule: tick.Every(max(s.c.Disk.Interval/5, time.Second)), Run: s.ReadDisk}
 }
 
+// ReapJob has a provider that deletes nothing by itself delete the sandboxes
+// that expired: atoll's own, if atoll died with them, and those it lost.
+func (s *Service) ReapJob() tick.Job {
+	return tick.Job{Name: "atoll.reap", Schedule: tick.Every(30 * time.Second), Run: s.Reap}
+}
+
+// Reap implements ReapJob. It does nothing for other providers.
+func (s *Service) Reap(ctx context.Context) error {
+	if p, ok := s.c.Provider.(isle.Reaper); ok {
+		return p.Reap(ctx)
+	}
+	return nil
+}
+
 // ReadDisk reads the free space of the disk under the sandboxes, in one of
 // atoll's own, unless a reading, perhaps of another instance, is recent.
 func (s *Service) ReadDisk(ctx context.Context) error {

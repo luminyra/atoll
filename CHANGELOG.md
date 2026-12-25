@@ -23,6 +23,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - `atoll lease list` and `atoll lease stop ID | --actor | --tenant` for operators, with a record of each end in the audit trail. The sandboxes of somebody who lost access run on until they expire; this ends them. Stopping fails if no active lease matches.
 - `GET /v1/leases/{id}/files/real` and the SDK's `RealPath` tell where a path leads.
 - Previews: links to programs that listen in a sandbox, for browsers. `POST /v1/leases/{id}/previews` and the SDK's `Sandbox.Preview` make one, for templates with `previews = true`. They need `preview.url`, a domain of their own with a TLS proxy in front, and are off without it. The schema grows by a migration.
+- `provider = "docker"`: atoll starts the sandboxes on Docker 28 or later by itself, and needs no OpenSandbox server. Every way into a sandbox asks for a token, and a sandbox starts in under a second. A change of the provider is a change of the backend: drain atoll first. While atoll is down, sandboxes that expire stay until it returns.
 - The tools Glob and Grep, with the arguments and rules of keel's own.
 - atoll ends the sandboxes of the users and machines whom ward deletes, at once and in every organization of the app, with the reason `revoked`, and admits no others for them. Their places in the quota are free once the backend confirmed that the sandboxes are gone. Turn on `ward.events`, over NATS JetStream, or `ward.webhook`, on the internal listener; it needs a ward whose events are on their app's subject, `ward.events.<app>.<type>`. `Service.CallerDeleted` does the same for programs that embed atoll. Previews of their sandboxes close at once, also for whoever has the link or the cookie. The migration `0003_deleted_callers.sql` adds a table and applies itself at startup.
 - A deployment guide with samples, in `deploy`, the images by digest and the OpenSandbox server with a hash of all it installs.
@@ -46,6 +47,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - Sandboxes are reconciled in parallel, so that a slow one does not hold up the others.
 - A lease whose creation has no known outcome is released ten minutes after its expiry when three lookups found nothing. `resolve-absent` remains for a backend that is lost.
 - Stopping a sandbox of one's own no longer needs a role.
+- A creation that atoll died in the middle of ends as `failed`, about 45 seconds later, when a part of the sandbox was there.
 
 ### Fixed
 

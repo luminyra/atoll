@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -355,19 +356,19 @@ func (f *fake) Remove(_ context.Context, id, path string) error {
 	return err
 }
 
-func (f *fake) Port(_ context.Context, id string, port int) (*url.URL, error) {
+func (f *fake) Port(_ context.Context, id string, port int) (isle.Route, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if port == 44772 {
-		return nil, isle.ErrInvalid
+		return isle.Route{}, isle.ErrInvalid
 	}
 	if _, err := f.box(id); err != nil {
-		return nil, err
+		return isle.Route{}, err
 	}
 	if f.portErr != nil {
-		return nil, f.portErr
+		return isle.Route{}, f.portErr
 	}
-	return &url.URL{Scheme: "http", Host: f.program.Host, Path: fmt.Sprint("/proxy/", port)}, nil
+	return isle.Route{URL: &url.URL{Scheme: "http", Host: f.program.Host, Path: fmt.Sprint("/proxy/", port)}, Header: http.Header{"X-Agent-Token": {"token of " + id}}}, nil
 }
 
 var testHosts = []netip.Prefix{netip.MustParsePrefix("11.0.0.1/32")}

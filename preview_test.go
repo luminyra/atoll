@@ -81,12 +81,13 @@ func TestPreviewRewrites(t *testing.T) {
 	in.Header.Set("X-Real-Ip", "192.0.2.1")
 	r := &httputil.ProxyRequest{In: in, Out: in.Clone(t.Context())}
 	target, _ := url.Parse("http://127.0.0.1:40001/proxy/3000")
-	site.rewrite(r, target, origin, 3000)
+	in.Header.Set("X-Agent-Token", "forged")
+	site.rewrite(r, isle.Route{URL: target, Header: http.Header{"X-Agent-Token": {"real"}}}, origin, 3000)
 	h := r.Out.Header
 	if got := r.Out.URL.String(); got != "http://127.0.0.1:40001/proxy/3000/x%2Fy/z?q=%20" || r.Out.Host != "localhost:3000" {
 		t.Error(got, r.Out.Host)
 	}
-	if h.Get("Origin") != "http://localhost:3000" || h.Get("Referer") != "http://localhost:3000/page" || strings.Join(h.Values("Cookie"), "|") != "one=1; two=2" || h.Get("X-Real-Ip") != "" {
+	if h.Get("Origin") != "http://localhost:3000" || h.Get("Referer") != "http://localhost:3000/page" || strings.Join(h.Values("Cookie"), "|") != "one=1; two=2" || h.Get("X-Real-Ip") != "" || strings.Join(h.Values("X-Agent-Token"), "|") != "real" {
 		t.Errorf("%v", h)
 	}
 

@@ -1,6 +1,6 @@
-# atoll beside an OpenSandbox server on a machine of its own. README.md goes
+# atoll on a machine of its own, with Docker. README.md goes
 # through the deployment. Secrets come from the environment or, with _FILE
-# behind the name, from files: ATOLL_PROVIDER_KEY, OpenSandbox's API key, and
+# behind the name, from files, above all
 # ATOLL_DATABASE_PASSWORD. Run atoll -h for every setting.
 
 # Whose code the sandboxes run. internal, people and agents that you trust, is
@@ -10,10 +10,8 @@ users = "internal"
 # Requests carry access tokens. An address that others reach needs [identity],
 # which serves TLS, or behind_tls_proxy = true if only a TLS proxy reaches it.
 addr = "127.0.0.1:9148"
-backend_id = "sandboxes-1" # a name of this OpenSandbox server; do not change it
-provider = "opensandbox"
-origin = "http://127.0.0.1:8080" # on this machine: see README.md before you think of another
-isolation = "container"
+backend_id = "sandboxes-1" # a name of this machine; do not change it
+provider = "docker"
 # atoll's own test sandboxes: Alpine 3.23, by its digest.
 probe_image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 
@@ -77,3 +75,7 @@ max_mib = 512
 # separate_partition = true
 interval = "5m"
 min_free_mib = 10240 # less admits no new sandboxes
+
+[docker]
+socket = "/var/run/docker.sock"
+pids = 1024 # processes of one sandbox

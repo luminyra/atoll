@@ -12,18 +12,25 @@ import (
 	"time"
 
 	"github.com/luminyra/isle/opensandbox"
+	"github.com/luminyra/isle/opensandbox/docker"
 )
 
-// local returns an OpenSandbox server of isle's opensandbox/local.sh:
+// local returns the Docker whose socket ISLE_DOCKER names, or an OpenSandbox
+// server of isle's opensandbox/local.sh:
 //
+//	ISLE_DOCKER=/var/run/docker.sock sh integration.sh -run TestLocal .
 //	sh ../isle/opensandbox/local.sh sh integration.sh -run TestLocal .
 func local(t *testing.T) (Provider, Config) {
 	t.Helper()
-	origin := os.Getenv("ISLE_ORIGIN")
-	if origin == "" {
-		t.Skip("ISLE_ORIGIN is not set")
+	var p Provider
+	var err error
+	if socket, origin := os.Getenv("ISLE_DOCKER"), os.Getenv("ISLE_ORIGIN"); socket != "" {
+		p, err = docker.New(docker.Config{Socket: socket, Owner: "atoll-test"})
+	} else if origin != "" {
+		p, err = opensandbox.New(origin, os.Getenv("OPENSANDBOX_SERVER_API_KEY"), "atoll-test")
+	} else {
+		t.Skip("neither ISLE_DOCKER nor ISLE_ORIGIN is set")
 	}
-	p, err := opensandbox.New(origin, os.Getenv("OPENSANDBOX_SERVER_API_KEY"), "atoll-test")
 	if err != nil {
 		t.Fatal(err)
 	}

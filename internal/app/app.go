@@ -313,7 +313,7 @@ func newService(c *ioc.Container) (*Service, error) {
 			logger.Warn("no leases are admitted yet", slog.Any("error", err))
 		}
 		// Each run of a job is a trace of its own.
-		for _, j := range []tick.Job{s.Job(cfg.Leases.Reconcile), s.WatchJob(cfg.Commands.Watch), s.DiskJob()} {
+		for _, j := range []tick.Job{s.Job(cfg.Leases.Reconcile), s.WatchJob(cfg.Commands.Watch), s.DiskJob(), s.ReapJob()} {
 			scheduler.Add(oteltick.Job(ins, j))
 		}
 		// The calling service, by its certificate or service token.

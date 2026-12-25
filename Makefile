@@ -2,7 +2,7 @@ GO ?= go
 export GOWORK := off
 
 .DEFAULT_GOAL := help
-# acceptance is built, and run by hand: it needs a Ward and an OpenSandbox.
+# acceptance is built, and run by hand: it needs a Ward and a Docker.
 MODULES := . sdk tools integration
 
 .PHONY: help fmt fmt-check tidy vet fix test check vuln integration acceptance
@@ -31,7 +31,7 @@ test: ## Run randomized race tests
 integration: ## Run the PostgreSQL integration tests in Docker
 	sh integration.sh
 
-acceptance: ## Run the acceptance tests against a real OpenSandbox and Ward
+acceptance: ## Run the acceptance tests against a real Docker and Ward
 	sh integration/run.sh -v
 
 vuln: ## Scan for reachable vulnerabilities

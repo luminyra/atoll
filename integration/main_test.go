@@ -41,12 +41,12 @@ const image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7ab
 var w *world
 
 type world struct {
-	dir, issuer, origin, ready, sandboxes, key string
-	previews                                   string // the address of the previews
-	host                                       string // this machine's address
-	env                                        []string
-	wardDB, atollDB                            *sql.DB
-	wardProcess                                *exec.Cmd
+	dir, issuer, origin, ready, docker string
+	previews                           string // the address of the previews
+	host                               string // this machine's address
+	env                                []string
+	wardDB, atollDB                    *sql.DB
+	wardProcess                        *exec.Cmd
 
 	mu    sync.Mutex
 	atoll *exec.Cmd
@@ -65,7 +65,7 @@ type person struct {
 
 func TestMain(m *testing.M) {
 	flag.Parse()
-	if os.Getenv("ISLE_ORIGIN") == "" {
+	if os.Getenv("ISLE_DOCKER") == "" {
 		fmt.Println("run sh run.sh")
 		os.Exit(1)
 	}
@@ -79,7 +79,7 @@ func run(m *testing.M) (code int) {
 		return 1
 	}
 	defer os.RemoveAll(dir)
-	w = &world{dir: dir, people: map[string]*person{}, sandboxes: os.Getenv("ISLE_ORIGIN"), key: os.Getenv("OPENSANDBOX_SERVER_API_KEY")}
+	w = &world{dir: dir, people: map[string]*person{}, docker: os.Getenv("ISLE_DOCKER")}
 	defer w.close()
 	if err := w.start(); err != nil {
 		fmt.Println(err)
@@ -278,7 +278,7 @@ func (w *world) start() error {
 	w.env = []string{
 		"ATOLL_USERS=internal", "ATOLL_ADDR=" + addr, "ATOLL_INTERNAL_ADDR=" + internal, "ATOLL_DATABASE_URL=" + atollURL,
 		"ATOLL_WARD_ORIGIN=" + w.issuer, "ATOLL_AUTH_ISSUER=" + w.issuer, "ATOLL_AUTH_APPS=" + w.apps[0] + "," + w.apps[1],
-		"ATOLL_BACKEND_ID=acceptance", "ATOLL_PROVIDER=opensandbox", "ATOLL_ORIGIN=" + w.sandboxes, "ATOLL_PROVIDER_KEY=" + w.key,
+		"ATOLL_BACKEND_ID=acceptance", "ATOLL_PROVIDER=docker", "ATOLL_DOCKER_SOCKET=" + w.docker, "ATOLL_DOCKER_PIDS=256",
 		"ATOLL_NETWORK_HOSTS=" + w.host, "ATOLL_NETWORK_NO_PUBLIC_ADDRESS=true", "ATOLL_DISK_SEPARATE_PARTITION=true", "ATOLL_PROBE_IMAGE=" + image, "ATOLL_LEASES_LIMIT=3", "ATOLL_LEASES_RECONCILE=500ms",
 		"ATOLL_COMMANDS_LIMIT=2", "ATOLL_COMMANDS_OUTPUT_MIB=1", "ATOLL_COMMANDS_WATCH=500ms", "ATOLL_FILES_MAX_MIB=1", "ATOLL_DISK_MIN_FREE_MIB=1024",
 		"ATOLL_PREVIEW_URL=http://*.preview.localhost:" + w.previews[strings.LastIndex(w.previews, ":")+1:], "ATOLL_PREVIEW_ADDR=" + w.previews,
@@ -428,25 +428,10 @@ func (w *world) publish(name string, cpu int, more string) error {
 	return err
 }
 
-// alive returns how many sandboxes OpenSandbox has, whatever atoll thinks.
+// alive returns how many sandboxes Docker has, whatever atoll thinks.
 func (w *world) alive() (int, error) {
-	r, err := http.NewRequest(http.MethodGet, w.sandboxes+"/v1/sandboxes?pageSize=100", nil)
-	if err != nil {
-		return 0, err
-	}
-	r.Header.Set("OPEN-SANDBOX-API-KEY", w.key)
-	res, err := http.DefaultClient.Do(r)
-	if err != nil {
-		return 0, err
-	}
-	defer res.Body.Close()
-	var out struct {
-		Items []struct{ ID string }
-	}
-	if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != 200 {
-		return 0, fmt.Errorf("list sandboxes: %s, %w", res.Status, err)
-	}
-	return len(out.Items), nil
+	out, err := exec.Command("docker", "-H", "unix://"+w.docker, "ps", "-aq", "--filter", "label=isle-owner=atoll", "--filter", "label=isle-role=sandbox").Output()
+	return len(strings.Fields(string(out))), err
 }
 
 // settle stops every sandbox and checks that none stays.

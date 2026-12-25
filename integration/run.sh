@@ -1,18 +1,20 @@
 #!/bin/sh
-# Runs the acceptance tests against a real OpenSandbox, Ward and PostgreSQL.
-# It needs Docker, uv, Go and a few minutes, and up to 1 GiB of memory:
+# Runs the acceptance tests against a real Docker, Ward and PostgreSQL. It
+# needs Docker 28, Go and a few minutes, and up to 1 GiB of memory:
 #
 #	sh integration/run.sh
 #	ATOLL_TEST_LONG=10m sh integration/run.sh -timeout 20m -run TestLongCommand
+#
+# ISLE_DOCKER is Docker's socket, that of the current context by default. No
+# other atoll may use it.
 set -eu
 cd "$(dirname "$0")"
-# local.sh of the version that atoll requires, or of the workspace: it starts
-# the OpenSandbox server that this version is for.
-isle() { (cd .. && go list -m -f '{{.Dir}}' github.com/luminyra/isle/opensandbox); }
-server=$(isle)
-if [ -z "$server" ]; then
-    (cd .. && go mod download github.com/luminyra/isle/opensandbox)
-    server=$(isle)
+if [ -z "${ISLE_DOCKER:-}" ]; then
+    ISLE_DOCKER=$(docker context inspect --format '{{.Endpoints.docker.Host}}' | sed 's#^unix://##')
 fi
-export ISLE_PIDS_LIMIT=256 ATOLL_TEST_DIR=integration
-exec sh "$server/local.sh" sh ../integration.sh "$@"
+if [ -n "$(docker -H "unix://$ISLE_DOCKER" ps -aq --filter label=isle-owner=atoll)" ]; then
+    echo "atoll has sandboxes on this Docker already" >&2
+    exit 1
+fi
+export ISLE_DOCKER ATOLL_TEST_DIR=integration
+exec sh ../integration.sh "$@"
