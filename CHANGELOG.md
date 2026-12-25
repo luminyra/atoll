@@ -25,6 +25,8 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - `GET /v1/leases/{id}/files/real` and the SDK's `RealPath` tell where a path leads.
 - Previews: links to programs that listen in a sandbox, for browsers. `POST /v1/leases/{id}/previews` and the SDK's `Sandbox.Preview` make one, for templates with `previews = true`. They need `preview.url`, a domain of their own with a TLS proxy in front, and are off without it. The schema grows by a migration.
 - `provider = "docker"`: atoll starts the sandboxes on Docker 28 or later by itself, and needs no OpenSandbox server. Every way into a sandbox asks for a token, and a sandbox starts in under a second. A change of the provider is a change of the backend: drain atoll first. While atoll is down, sandboxes that expire stay until it returns.
+- `warm` in a template: sandboxes that run in advance, up to that many and only while the template is in use (`leases.warm_for`), are handed out in about 0.1 s. It needs `provider = "docker"`. The migration `0005_warm.sql` applies itself at startup.
+- `GET /v1/leases/{id}` takes `wait`, as a command does, and the SDK uses it.
 - Credentials: a template can have a header added to some HTTPS requests of its sandboxes, outside of them, with a value from `[credentials]` or `credentials_file`. Nothing in the sandbox reads it. `atoll verify` tries to steal one, and templates with credentials wait until it cannot. They need `provider = "docker"`. The migration `0004_credentials.sql` applies itself at startup.
 - The tool Preview, which makes a link after a person approved it, and images in Read.
 - The tools Glob and Grep, with the arguments and rules of keel's own.
@@ -34,6 +36,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 ### Changed
 
 - **Breaking:** the keys in `ward.secret_keys`, for `atoll caller delete`, must only read, `rk_`, which takes ward's of 26 December 2026 or later. With a full key, `sk_`, atoll does not start, and says which app's it is: make a read-only one at ward, put it in its place, and revoke the old one. `atoll check` asks Ward whether each key is its app's and only reads, and fails, with an error of its own, when Ward does not answer. Without keys it still connects to nothing.
+- A sandbox is made as soon as it is asked for, and no longer at the next `leases.reconcile`, up to two seconds later.
 - **Breaking:** creating a sandbox names a template. The settings `template`, `image`, `cpu`, `memory_mib` and `leases.ttl` are gone.
 - **Breaking:** `users = "internal"`, `network.hosts`, `auth.issuer` and `auth.apps` are required to serve. atoll does not support code of external users.
 - **Breaking:** `/exec` is gone; use `/commands`. JSON fields are in lower case with underscores.

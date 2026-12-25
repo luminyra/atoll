@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"uuid"
@@ -90,7 +91,7 @@ func run(m *testing.M) (code int) {
 		return 1
 	}
 	code = m.Run()
-	if err := w.settle(); err != nil {
+	if err := errors.Join(w.settle(), w.quit()); err != nil {
 		fmt.Println(err)
 		code = 1
 	}
@@ -411,6 +412,26 @@ func (w *world) kill() {
 		_ = w.atoll.Wait()
 		w.atoll = nil
 	}
+}
+
+// quit ends atoll as its operator would, and checks that it leaves nothing
+// behind, the sandboxes that it kept in advance included.
+func (w *world) quit() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.atoll == nil {
+		return nil
+	}
+	if err := w.atoll.Process.Signal(syscall.SIGTERM); err != nil {
+		return err
+	}
+	err := w.atoll.Wait()
+	w.atoll = nil
+	out, e := exec.Command("docker", "-H", "unix://"+w.docker, "ps", "-a", "--filter", "label=isle-owner=atoll", "--format", "{{.Names}}").Output()
+	if left := strings.Fields(string(out)); len(left) > 0 {
+		e = errors.Join(e, fmt.Errorf("left behind: %q", left))
+	}
+	return errors.Join(err, e)
 }
 
 // command runs one of atoll's operators' commands.

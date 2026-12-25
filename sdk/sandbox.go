@@ -127,7 +127,9 @@ func (c *Client) Create(ctx context.Context, o Order) (*Sandbox, error) {
 func seconds(d time.Duration) int64 { return int64((d + time.Second - 1) / time.Second) }
 
 func (s *Sandbox) ready(ctx context.Context, info Info) (err error) {
-	for pause := 200 * time.Millisecond; ; pause = min(pause*3/2, 2*time.Second) {
+	// atoll answers once the sandbox runs. The pauses are for one that does not
+	// know how to wait.
+	for pause := time.Duration(0); ; pause = min(max(pause*3/2, 10*time.Millisecond), 2*time.Second) {
 		switch info.State {
 		case Running:
 			return nil
@@ -139,7 +141,7 @@ func (s *Sandbox) ready(ctx context.Context, info Info) (err error) {
 			return ctx.Err()
 		case <-time.After(pause):
 		}
-		if info, err = s.Info(ctx); err != nil {
+		if err = s.c.call(ctx, http.MethodGet, s.path("?wait=30s"), "", nil, &info, 30*time.Second); err != nil {
 			return err
 		}
 	}

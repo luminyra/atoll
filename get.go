@@ -2,6 +2,7 @@ package atoll
 
 import (
 	"context"
+	"time"
 
 	"github.com/luminyra/cask"
 )
@@ -9,19 +10,43 @@ import (
 // Get returns the lease id of the caller of token. A lease of another
 // caller, or of another backend, is ErrDenied, like a missing one.
 func (s *Service) Get(ctx context.Context, token, id string) (Lease, error) {
-	return s.cmd().get.Handle(ctx, getLease{Token: token, ID: id})
+	return s.Await(ctx, token, id, 0)
+}
+
+// Await is Get once the lease is not queued or starting any more, or wait, at
+// most 30 seconds, is over.
+func (s *Service) Await(ctx context.Context, token, id string, wait time.Duration) (Lease, error) {
+	return s.cmd().get.Handle(ctx, getLease{Token: token, ID: id, Wait: wait})
 }
 
 // getLease is the input of Get.
-type getLease struct{ Token, ID string }
+type getLease struct {
+	Token, ID string
+	Wait      time.Duration
+}
 
 func (in getLease) bearer() string { return in.Token }
 
 type get struct{ s *Service }
 
 func (h get) Handle(ctx context.Context, in getLease) (Lease, error) {
-	l, err := h.s.own(ctx, in.ID)
-	return l.public(), err
+	deadline := time.Now().Add(min(in.Wait, maxWait))
+	for pause := 100 * time.Millisecond; ; pause = min(pause*3/2, time.Second) {
+		// Asked for before the state, or its end could be missed.
+		done := h.s.dispatched(in.ID)
+		l, err := h.s.own(ctx, in.ID)
+		out := l.public()
+		left := time.Until(deadline)
+		if err != nil || out.State != "queued" && out.State != "starting" || left <= 0 {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return Lease{}, ctx.Err()
+		case <-done:
+		case <-time.After(min(pause, left)):
+		}
+	}
 }
 
 // maxList is how many leases, or commands of one, a list returns: the latest.

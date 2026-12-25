@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/luminyra/atoll"
@@ -297,6 +298,8 @@ func newService(c *ioc.Container) (*Service, error) {
 		lifecycle.Add(srv.Worker("identity", m.identity.Run))
 	}
 	scheduler := &tick.Scheduler{Logger: logger, Observe: oteltick.Observe(ins, nil)}
+	// The controller, for what runs beside it.
+	var serving atomic.Pointer[atoll.Service]
 	lifecycle.Add(srv.Hook("controller", func(ctx context.Context) error {
 		s, err := atoll.New(ctx, db, controller)
 		if errors.Is(err, atoll.ErrBackend) {
@@ -306,6 +309,7 @@ func newService(c *ioc.Container) (*Service, error) {
 			return redact("configuration or migration failed", err, cfg)
 		}
 		deleter.Store(s)
+		serving.Store(s)
 		if err := watch(ins, s); err != nil {
 			return err
 		}
@@ -313,7 +317,7 @@ func newService(c *ioc.Container) (*Service, error) {
 			logger.Warn("no leases are admitted yet", slog.Any("error", err))
 		}
 		// Each run of a job is a trace of its own.
-		for _, j := range []tick.Job{s.Job(cfg.Leases.Reconcile), s.WatchJob(cfg.Commands.Watch), s.DiskJob(), s.ReapJob()} {
+		for _, j := range []tick.Job{s.Job(cfg.Leases.Reconcile), s.WatchJob(cfg.Commands.Watch), s.DiskJob(), s.ReapJob(), s.WarmJob()} {
 			scheduler.Add(oteltick.Job(ins, j))
 		}
 		// The calling service, by its certificate or service token.
@@ -326,7 +330,15 @@ func newService(c *ioc.Container) (*Service, error) {
 		previews.Handler = s.PreviewHandler()
 		return nil
 	}, nil))
+	// Stopped in reverse: last what deletes the sandboxes kept in advance.
+	lifecycle.Add(srv.Hook("spares", nil, func(ctx context.Context) error {
+		if s := serving.Load(); s != nil {
+			return s.Cool(ctx)
+		}
+		return nil
+	}))
 	lifecycle.Add(srv.Hook("reconciler", scheduler.Start, scheduler.Shutdown))
+	lifecycle.Add(srv.Worker("dispatcher", func(ctx context.Context) error { return serving.Load().Dispatch(ctx) }))
 	if cfg.Ward.Events.Enabled {
 		consumer, closeNATS, err := wardConsumer(cfg.Ward.Events, &deleter, logger)
 		if err != nil {

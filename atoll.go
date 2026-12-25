@@ -134,7 +134,10 @@ type Config struct {
 	// Credentials are the values of the credentials that templates name. A
 	// sandbox keeps those it was made with. The provider must offer them.
 	Credentials map[string]string
-	Limits      Limits
+	// WarmFor is how long after a lease of a template sandboxes of it are kept
+	// in advance, for templates with warm: 30 minutes.
+	WarmFor time.Duration
+	Limits  Limits
 	// Disk watches the free space of the machine; its zero value does not.
 	Disk Disk
 	// Parallel is how many leases the reconciler handles at once: 8.
@@ -196,6 +199,8 @@ type Service struct {
 	once  sync.Once
 	cases cases
 
+	queue queue
+
 	version struct {
 		sync.Mutex
 		value string
@@ -246,10 +251,14 @@ func newService(db *cask.DB, c Config) (*Service, error) {
 	if c.Parallel < 1 {
 		c.Parallel = 8
 	}
+	if c.WarmFor <= 0 {
+		c.WarmFor = 30 * time.Minute
+	}
 	if c.ProbeImage == "" {
 		c.ProbeImage = DefaultProbeImage
 	}
 	s := &Service{db: db, c: c}
+	s.queue.ids = make(chan string, 1024)
 	if c.PreviewURL != "" {
 		site, err := parsePreviewURL(c.PreviewURL)
 		if err != nil {

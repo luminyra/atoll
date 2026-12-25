@@ -82,8 +82,12 @@ func (s *Service) endpoints() map[string]endpoint {
 			list, err := s.List(r.Context(), t)
 			return map[string]any{"leases": list}, err
 		},
-		"GET /v1/leases/{id}": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
-			return s.Get(r.Context(), t, r.PathValue("id"))
+		"GET /v1/leases/{id}": func(w http.ResponseWriter, r *http.Request, t string) (any, error) {
+			wait, err := waitOf(w, r)
+			if err != nil {
+				return nil, err
+			}
+			return s.Await(r.Context(), t, r.PathValue("id"), wait)
 		},
 		"DELETE /v1/leases/{id}": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
 			return nil, s.Stop(r.Context(), t, r.PathValue("id"))

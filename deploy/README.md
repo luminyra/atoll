@@ -79,6 +79,15 @@ After that atoll asks the backend for the policy of each sandbox, before anyone 
 
 Keep the login that runs the operators' commands apart from the one that atoll serves with: its name is what the audit trail shows.
 
+### Fast starts
+
+A new sandbox takes a few tenths of a second, and seconds when many are asked for at once. With `warm = 3`, a template keeps up to three that run already, and one of them is handed out in about 0.1 s.
+
+- **They take memory while they wait**: about 13 MiB each, or 70 MiB with credentials, before anything runs in them. atoll keeps as many as were asked for in the last `leases.warm_for`, 30 minutes, up to `warm`, and none after that. The first sandbox after a quiet time is thus made on demand.
+- Each counts in full towards `[capacity]`, and none is kept where a sandbox that somebody asks for would not fit.
+- A sandbox is never used twice. The next one is ready about a second after one was handed out.
+- They stop with atoll. If it crashes, the next one deletes them as it starts, and makes others.
+
 ### Previews
 
 A preview is a link to a port of a sandbox, such as a development server's. They are off until you set `preview.url`, and a template must say `previews = true`. They need:

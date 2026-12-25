@@ -3,6 +3,7 @@ package atoll
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
@@ -42,6 +43,10 @@ type Definition struct {
 	Previews bool `toml:"previews"`
 	// Credentials are added to requests of the sandboxes to some of Domains.
 	Credentials []Credential `toml:"credentials"`
+	// Warm is how many sandboxes may run in advance, to be handed out at once.
+	// There are as many as were asked for lately, up to this, and none while
+	// nobody uses the template. Each counts towards the capacity.
+	Warm int `toml:"warm"`
 	// Allow lists who may use the template: "APP" for all of a Ward app, or
 	// "APP/ORGANIZATION". Empty is nobody.
 	Allow []string `toml:"allow"`
@@ -64,6 +69,8 @@ func (d Definition) Validate() error {
 		return bad("cpu must be at least 1 and memory_mib at least 128")
 	case d.DiskMiB < 0:
 		return bad("disk_mib must not be negative")
+	case d.Warm < 0, d.Warm > maxWarm:
+		return bad(fmt.Sprintf("warm must be 0 to %d", maxWarm))
 	case d.DefaultTTL < time.Second, d.MaxTTL < d.DefaultTTL, d.MaxTTL > 24*time.Hour:
 		return bad("default_ttl must be at least 1s, and max_ttl between default_ttl and 24h")
 	case d.Public && len(d.Domains) > 0:
@@ -100,19 +107,20 @@ type version struct {
 	Domains     cask.JSON[[]string]
 	Previews    bool
 	Credentials cask.JSON[[]Credential]
+	Warm        int
 	CreatedBy   string
 	CreatedAt   time.Time
 	RevokedAt   *time.Time
 }
 
-const versionColumns = "v.template,v.version,v.image,v.cpu,v.memory_mib,v.disk_mib,v.default_ttl_seconds,v.max_ttl_seconds,v.public,v.domains,v.previews,v.credentials,v.created_by,v.created_at,v.revoked_at"
+const versionColumns = "v.template,v.version,v.image,v.cpu,v.memory_mib,v.disk_mib,v.default_ttl_seconds,v.max_ttl_seconds,v.public,v.domains,v.previews,v.credentials,v.warm,v.created_by,v.created_at,v.revoked_at"
 
 // offered matches a template t that its access list gives the caller, @app
 // in the organization @org.
 const offered = "EXISTS(SELECT 1 FROM template_access a WHERE a.template=t.name AND a.app_id=@app AND a.organization_id IN ('',@org))"
 
 func (v version) same(d Definition) bool {
-	return v.Image == d.Image && v.CPU == d.CPU && v.MemoryMiB == d.MemoryMiB && v.DiskMiB == d.DiskMiB && v.Public == d.Public && v.Previews == d.Previews &&
+	return v.Image == d.Image && v.CPU == d.CPU && v.MemoryMiB == d.MemoryMiB && v.DiskMiB == d.DiskMiB && v.Public == d.Public && v.Previews == d.Previews && v.Warm == d.Warm &&
 		v.DefaultTTL == int64(d.DefaultTTL/time.Second) && v.MaxTTL == int64(d.MaxTTL/time.Second) && slices.Equal(v.Domains.V, domains(d)) &&
 		slices.EqualFunc(v.Credentials.V, d.Credentials, func(a, b Credential) bool { return reflect.DeepEqual(a, b) })
 }
@@ -189,6 +197,7 @@ type TemplateVersion struct {
 	Domains           []string     `json:"domains"`
 	Previews          bool         `json:"previews"`
 	Credentials       []Credential `json:"credentials"`
+	Warm              int          `json:"warm"`
 	CreatedBy         string       `json:"created_by"`
 	CreatedAt         time.Time    `json:"created_at"`
 	RevokedAt         *time.Time   `json:"revoked_at,omitempty"`
@@ -230,7 +239,7 @@ func (s *Service) Templates(ctx context.Context) ([]Template, error) {
 		for _, v := range versions {
 			t.Versions = append(t.Versions, TemplateVersion{
 				Version: v.Version, Image: v.Image, CPU: v.CPU, MemoryMiB: v.MemoryMiB, DiskMiB: v.DiskMiB,
-				DefaultTTLSeconds: v.DefaultTTL, MaxTTLSeconds: v.MaxTTL, Public: v.Public, Domains: v.Domains.V, Previews: v.Previews, Credentials: append([]Credential{}, v.Credentials.V...),
+				DefaultTTLSeconds: v.DefaultTTL, MaxTTLSeconds: v.MaxTTL, Public: v.Public, Domains: v.Domains.V, Previews: v.Previews, Credentials: append([]Credential{}, v.Credentials.V...), Warm: v.Warm,
 				CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, RevokedAt: v.RevokedAt, Leases: active[v.Version],
 			})
 		}
@@ -272,12 +281,12 @@ func (h publish) Handle(ctx context.Context, in publishTemplate) (int, error) {
 	case err != nil && !errors.Is(err, cask.ErrNotFound):
 		return 0, err
 	default:
-		number, err = db.Get[int](ctx, `INSERT INTO template_versions(template,version,image,cpu,memory_mib,disk_mib,default_ttl_seconds,max_ttl_seconds,public,domains,previews,credentials,created_by)
- VALUES(@name,(SELECT coalesce(max(version),0)+1 FROM template_versions WHERE template=@name),@image,@cpu,@memory,@disk,@default,@max,@public,@domains,@previews,@credentials,@operator) RETURNING version`,
+		number, err = db.Get[int](ctx, `INSERT INTO template_versions(template,version,image,cpu,memory_mib,disk_mib,default_ttl_seconds,max_ttl_seconds,public,domains,previews,credentials,warm,created_by)
+ VALUES(@name,(SELECT coalesce(max(version),0)+1 FROM template_versions WHERE template=@name),@image,@cpu,@memory,@disk,@default,@max,@public,@domains,@previews,@credentials,@warm,@operator) RETURNING version`,
 			cask.Args{
 				"name": in.Name, "image": in.Image, "cpu": in.CPU, "memory": in.MemoryMiB, "disk": in.DiskMiB,
 				"default": int64(in.DefaultTTL / time.Second), "max": int64(in.MaxTTL / time.Second),
-				"public": in.Public, "domains": cask.JSON[[]string]{V: domains(in.Definition)}, "previews": in.Previews, "credentials": cask.JSON[[]Credential]{V: append([]Credential{}, in.Credentials...)}, "operator": in.Operator,
+				"public": in.Public, "domains": cask.JSON[[]string]{V: domains(in.Definition)}, "previews": in.Previews, "credentials": cask.JSON[[]Credential]{V: append([]Credential{}, in.Credentials...)}, "warm": in.Warm, "operator": in.Operator,
 			})
 		if err != nil {
 			return 0, err
@@ -296,7 +305,7 @@ func (h publish) Handle(ctx context.Context, in publishTemplate) (int, error) {
 		}
 	}
 	return number, h.s.record(ctx, in.Operator, "template.publish", "template", in.Name, map[string]any{
-		"version": number, "image": in.Image, "public": in.Public, "domains": domains(in.Definition), "previews": in.Previews, "credentials": in.Credentials, "allow": in.Allow,
+		"version": number, "image": in.Image, "public": in.Public, "domains": domains(in.Definition), "previews": in.Previews, "credentials": in.Credentials, "warm": in.Warm, "allow": in.Allow,
 	})
 }
 

@@ -55,7 +55,12 @@ func (s *Service) each[T any](ctx context.Context, items []T, fn func(context.Co
 }
 
 // reconcileLease is the input of Reconcile.
-type reconcileLease struct{ ID string }
+type reconcileLease struct {
+	ID string
+	// Patient waits a moment for a new sandbox to be fit for use, instead of
+	// leaving it to the next sweep.
+	Patient bool
+}
 
 // reconcile moves one lease towards its desired state: it asks the
 // provider, outside any transaction, and records what it learned with a
@@ -64,10 +69,10 @@ type reconcileLease struct{ ID string }
 type reconcile struct{ s *Service }
 
 func (h reconcile) Handle(ctx context.Context, in reconcileLease) (struct{}, error) {
-	return struct{}{}, h.step(ctx, in.ID)
+	return struct{}{}, h.step(ctx, in.ID, in.Patient)
 }
 
-func (h reconcile) step(ctx context.Context, id string) error {
+func (h reconcile) step(ctx context.Context, id string, patient bool) error {
 	s, c := h.s, h.s.cmd()
 	l, err := c.expire.Handle(ctx, expireLease{ID: id})
 	if err != nil || l.Actual == "gone" {
@@ -97,7 +102,6 @@ func (h reconcile) step(ctx context.Context, id string) error {
 		if err != nil || !claimed {
 			return err
 		}
-		policy := s.egress(v)
 		// They were there when the lease was admitted. If not now, the sandbox
 		// is refused.
 		credentials, err := s.credentials(v.Credentials.V)
@@ -105,10 +109,9 @@ func (h reconcile) step(ctx context.Context, id string) error {
 			_, e := c.abandon.Handle(ctx, abandonLease{ID: id})
 			return errors.Join(err, e)
 		}
-		x, err = p.Create(ctx, isle.Spec{
-			Request: l.ID, Template: l.Template, Image: v.Image, CPU: l.CPU, MemoryMiB: l.MemoryMiB, DiskMiB: l.DiskMiB,
-			Env: l.Env.V, Egress: &policy, Credentials: credentials, Expires: l.Expires,
-		})
+		spec := s.spec(v, credentials)
+		spec.Request, spec.Env, spec.Expires = l.ID, l.Env.V, l.Expires
+		x, err = p.Create(ctx, spec)
 		if err != nil {
 			if errors.Is(err, isle.ErrInvalid) || errors.Is(err, isle.ErrDenied) || errors.Is(err, isle.ErrUnsupported) {
 				_, e := c.abandon.Handle(ctx, abandonLease{ID: id})
@@ -143,12 +146,12 @@ func (h reconcile) step(ctx context.Context, id string) error {
 	if x.ID == "" || x.Request != id || l.ExternalID != "" && x.ID != l.ExternalID {
 		return isle.ErrUnknown
 	}
-	return h.admit(ctx, l, x)
+	return h.admit(ctx, l, x, patient)
 }
 
 // admit records what the provider said of a sandbox, and puts one that runs
 // into use once its network policy is confirmed and it answers.
-func (h reconcile) admit(ctx context.Context, l lease, x isle.Instance) error {
+func (h reconcile) admit(ctx context.Context, l lease, x isle.Instance, patient bool) error {
 	s, c := h.s, h.s.cmd()
 	var unfit error
 	if x.State == isle.StateRunning {
@@ -157,11 +160,18 @@ func (h reconcile) admit(ctx context.Context, l lease, x isle.Instance) error {
 			return err
 		}
 		unfit = s.c.Provider.CheckEgress(ctx, x.ID, s.egress(v))
+		for until := time.Now().Add(patience); patient && unfit != nil && time.Now().Before(until) && ctx.Err() == nil; time.Sleep(askAgain) {
+			unfit = s.c.Provider.CheckEgress(ctx, x.ID, s.egress(v))
+		}
 	}
 	ready, reason := x.State == isle.StateRunning && unfit == nil, "network_unenforced"
 	if ready && l.StartedAt == nil {
 		// It takes no commands or files for a moment after it runs.
-		if _, unfit = s.c.Provider.List(ctx, x.ID, "/"); unfit != nil {
+		_, unfit = s.c.Provider.List(ctx, x.ID, "/")
+		for until := time.Now().Add(patience); patient && unfit != nil && time.Now().Before(until) && ctx.Err() == nil; time.Sleep(askAgain) {
+			_, unfit = s.c.Provider.List(ctx, x.ID, "/")
+		}
+		if unfit != nil {
 			ready, reason = false, "unreachable"
 		}
 	}
@@ -177,6 +187,9 @@ func (h reconcile) admit(ctx context.Context, l lease, x isle.Instance) error {
 	}
 	return nil
 }
+
+// A patient admit asks a new sandbox every askAgain, for as long as patience.
+const askAgain, patience = 10 * time.Millisecond, 5 * time.Second
 
 // destroy closes the lease's Crew session and deletes its sandbox, then
 // releases the lease once the provider confirms the sandbox is gone.

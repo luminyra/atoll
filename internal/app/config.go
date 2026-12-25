@@ -278,6 +278,9 @@ type Leases struct {
 	// Parallel how many at once.
 	Reconcile time.Duration `toml:"reconcile" env:"RECONCILE" default:"2s" usage:"how often leases are reconciled with the provider"`
 	Parallel  int           `toml:"parallel" env:"PARALLEL" default:"8" usage:"leases reconciled at once"`
+	// WarmFor is how long after its last use a template with warm keeps
+	// sandboxes in advance.
+	WarmFor time.Duration `toml:"warm_for" env:"WARM_FOR" default:"30m" usage:"how long after a lease its template keeps sandboxes in advance, if it has warm"`
 }
 
 // Capacity bounds the active leases of all tenants together. Set it to what
@@ -398,6 +401,7 @@ func (c Config) Validate() error {
 		veto.Field("leases.cpu", c.Leases.CPU, veto.Min(1)),
 		veto.Field("leases.memory_mib", c.Leases.MemoryMiB, veto.Min(128)),
 		veto.Field("leases.reconcile", c.Leases.Reconcile, veto.Min(100*time.Millisecond)),
+		veto.Field("leases.warm_for", c.Leases.WarmFor, veto.Min(time.Second)),
 		veto.Field("leases.parallel", c.Leases.Parallel, veto.Between(1, 256)),
 		veto.Field("capacity.leases", c.Capacity.Leases, veto.Min(1)),
 		veto.Field("capacity.cpu", c.Capacity.CPU, veto.Min(1)),
@@ -513,7 +517,7 @@ func (c Config) controller() (atoll.Config, error) {
 	credentials, err := c.credentials()
 	return atoll.Config{
 		Credentials: credentials,
-		BackendID:   c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, Parallel: c.Leases.Parallel,
+		BackendID:   c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, Parallel: c.Leases.Parallel, WarmFor: c.Leases.WarmFor,
 		Limits: atoll.Limits{
 			Leases: c.Leases.Limit, CPU: c.Leases.CPU, MemoryMiB: c.Leases.MemoryMiB,
 			TotalLeases: c.Capacity.Leases, TotalCPU: c.Capacity.CPU, TotalMemoryMiB: c.Capacity.MemoryMiB,

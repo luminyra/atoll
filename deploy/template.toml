@@ -22,6 +22,10 @@ domains = ["pypi.org", "files.pythonhosted.org"]
 # link sees what the program shows.
 # previews = true
 
+# How many sandboxes may run in advance, to be handed out at once. As many as
+# were asked for lately do, and none while nobody uses the template.
+# warm = 3
+
 # Who may use it: a Ward app, or one organization of it as "APP/ORGANIZATION".
 allow = ["01a2a2b4-0000-7000-8000-000000000000"]
 

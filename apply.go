@@ -66,7 +66,11 @@ func validKey(key string) error {
 // the machine is at its limit, ErrClosed while the backend is not known to be
 // safe, and ErrBackend when another controller has taken over.
 func (s *Service) Apply(ctx context.Context, token, key string, o Order) (Lease, error) {
-	return s.cmd().apply.Handle(ctx, applyLease{Token: token, Key: key, Order: o})
+	l, err := s.cmd().apply.Handle(ctx, applyLease{Token: token, Key: key, Order: o})
+	if err == nil && l.State == "queued" {
+		s.enqueue(l.ID)
+	}
+	return l, err
 }
 
 // applyLease is the input of Apply. Key is the caller's idempotency key.

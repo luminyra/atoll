@@ -14,6 +14,7 @@ Short-lived sandboxes for the people and agents of your [Ward](https://github.co
 - **Long commands.** They run in the background and outlive the caller and atoll itself. Read the output from any position, wait, or cancel a command with its children.
 - **Files.** Upload, download, list and remove, up to 512 MiB each.
 - **Previews.** A link opens a web page that a program in the sandbox serves, WebSockets included, for a browser and for a limited time. Templates allow them, and they are off by default.
+- **Fast starts.** A sandbox is made as soon as it is asked for. A template can also keep some running in advance, which are handed out in about 0.1 s: only as many as were asked for lately, and none while nobody uses it.
 - **Credentials that no sandbox sees.** A template can have a password or token added to some HTTPS requests once they left the sandbox, by host, method and path: enough to fetch a private repository and not to push to it.
 - **Networks closed by default.** A template opens single domains or the public Internet; never an internal network, the machine or another sandbox. No sandbox is handed out before `atoll verify` has shown that this holds, nor before its own policy is in force.
 - **Quotas** on sandboxes, CPUs and memory, for each organization or person and for the whole machine.
@@ -56,7 +57,7 @@ Every request carries `Authorization: Bearer` and a Ward access token. Errors ar
 |---|---|
 | `GET /v1/templates` | The templates the caller may use |
 | `POST /v1/leases` | Create a sandbox: `{"template","ttl_seconds","env"}`, with an `Idempotency-Key` |
-| `GET /v1/leases`, `GET /v1/leases/{id}` | The caller's sandboxes |
+| `GET /v1/leases`, `GET /v1/leases/{id}?wait=30s` | The caller's sandboxes; one of them, once it runs or `wait` is over |
 | `POST /v1/leases/{id}/extend` | `{"ttl_seconds"}` from now, up to the template's `max_ttl` |
 | `DELETE /v1/leases/{id}` | End it |
 | `POST /v1/leases/{id}/commands` | Start `{"command","dir","env","timeout_seconds"}`, with an `Idempotency-Key` |
@@ -107,7 +108,7 @@ Known limits, which the deployment guide explains: one sandbox can fill the disk
 
 ## Embed it
 
-`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob`, `DiskJob` and `ReapJob` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `CallerDeleted` ends the sandboxes of whom Ward deleted. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
+`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob`, `DiskJob`, `ReapJob`, `WarmJob` and `Dispatch` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `CallerDeleted` ends the sandboxes of whom Ward deleted. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
 
 ## Test it
 

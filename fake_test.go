@@ -96,6 +96,15 @@ type fake struct {
 	// program is what listens on every port.
 	program *url.URL
 	portErr error
+	spares  []isle.Spare
+}
+
+// Warm implements isle.Warmer: it notes what is wanted.
+func (f *fake) Warm(_ context.Context, list []isle.Spare) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.spares = list
+	return nil
 }
 
 func newFake() *fake { return &fake{sandboxes: map[string]*fakeSandbox{}, version: "1"} }
