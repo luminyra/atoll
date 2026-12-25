@@ -14,6 +14,7 @@ import (
 
 	"github.com/luminyra/atoll"
 	"github.com/luminyra/cask"
+	"github.com/luminyra/cask/postgres"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/disc/consul"
 	"github.com/luminyra/ioc"
@@ -137,7 +138,7 @@ func output(o Options) io.Writer {
 // open opens the database. The error keeps the cause without the
 // connection URL or password.
 func open(cfg Config, hook cask.Hook) (*cask.DB, error) {
-	db, err := cask.Open("pgx", cfg.Database, cask.Config{Dialect: cask.Postgres, Hook: hook})
+	db, err := cask.Open(postgres.Driver, cfg.Database, cask.Config{Dialect: cask.Postgres, Hook: hook})
 	if err != nil {
 		return nil, redact("database unavailable", err, cfg)
 	}

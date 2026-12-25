@@ -47,6 +47,10 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - A lease whose creation has no known outcome is released ten minutes after its expiry when three lookups found nothing. `resolve-absent` remains for a backend that is lost.
 - Stopping a sandbox of one's own no longer needs a role.
 
+### Fixed
+
+- After a restart of PostgreSQL the first requests no longer fail with an internal error: atoll does not use a pooled connection that the server has closed, with the driver of `cask/postgres`, and begins a transaction again when its connection is lost meanwhile.
+
 ## [0.9.0] - 2026-12-23
 
 Released as `v0.9.0`.
