@@ -67,7 +67,7 @@ func (t *bashTool) Spec() keel.ToolSpec {
 - Output longer than 30000 characters is cut to its end. To see all of a long output, write it to a file and Read that.
 - Set run_in_background for servers, watchers and long builds: the call returns a shell ID at once. Read new output with BashOutput and stop it with KillShell.
 - The network reaches only what the sandbox's template allows, which may be nothing.
-- Prefer the Read, Edit and Write tools over cat, sed and echo > for files.`,
+- Prefer the Read, Edit, Write, Glob and Grep tools over cat, sed, echo >, find and grep for files.`,
 		Schema: []byte(`{"type":"object","properties":{` +
 			`"command":{"type":"string","description":"The command line to run."},` +
 			`"timeout":{"type":"integer","minimum":0,"maximum":600000,"description":"Timeout in milliseconds; 120000 by default."},` +

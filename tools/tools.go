@@ -1,5 +1,5 @@
 // Package tools gives a keel agent the shell and the files of an atoll
-// sandbox: Bash, BashOutput, KillShell, Read, Write and Edit.
+// sandbox: Bash, BashOutput, KillShell, Read, Write, Edit, Glob and Grep.
 //
 // The agent itself runs outside; only its commands and files go to the
 // sandbox. The tools have the names and arguments of github.com/luminyra/keel/tools,
@@ -50,8 +50,13 @@ func Shell(o Options) []keel.Tool {
 	return []keel.Tool{&bashTool{o}, bashOutput(o), killShell(o)}
 }
 
-// Files returns Read, Write and Edit.
-func Files(o Options) []keel.Tool { return []keel.Tool{&readTool{o}, &writeTool{o}, &editTool{o}} }
+// Files returns Read, Write, Edit, Glob and Grep. The last two need find, stat,
+// head, tr and grep in the image, as nearly every one has, and take one of the
+// commands that a sandbox runs at once.
+func Files(o Options) []keel.Tool {
+	f := &finder{o, make(chan struct{}, 1)}
+	return []keel.Tool{&readTool{o}, &writeTool{o}, &editTool{o}, &globTool{f}, &grepTool{f}}
+}
 
 const (
 	// maxFile is the largest file that Read and Edit take.

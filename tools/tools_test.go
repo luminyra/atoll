@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,10 @@ import (
 type box struct {
 	t    *testing.T
 	root string
+	// bin comes first in the PATH of commands.
+	bin string
+	// downloads counts the files read.
+	downloads atomic.Int32
 
 	mu       sync.Mutex
 	commands []*running
@@ -75,6 +80,7 @@ func (b *box) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + parts[0] + strings.Join(parts[min(2, len(parts)):], "") {
 	case "GET files":
+		b.downloads.Add(1)
 		data, err := os.ReadFile(name)
 		if errors.Is(err, os.ErrNotExist) {
 			w.WriteHeader(404)
@@ -100,18 +106,30 @@ func (b *box) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c := &running{result: atoll.Result{ID: strconv.Itoa(len(b.commands)), State: atoll.CommandRunning, StartedAt: &now, TimeoutSeconds: in.Timeout}, cancel: cancel, line: in.Command, env: in.Env}
 		b.commands = append(b.commands, c)
 		b.mu.Unlock()
-		cmd := exec.CommandContext(ctx, "sh", "-c", "exec 2>&1\n"+in.Command)
+		// Searches name paths of the sandbox: here they are beneath root.
+		line := strings.NewReplacer("\nr='/", "\nr='"+b.root+"/", " -path '/", " -path '"+b.root+"/").Replace(in.Command)
+		cmd := exec.CommandContext(ctx, "sh", "-c", "exec 2>&1\n"+line)
+		cmd.Env = append(os.Environ(), "PATH="+b.bin+":"+os.Getenv("PATH"))
 		cmd.Dir, cmd.WaitDelay = filepath.Join(b.root, in.Dir), 100*time.Millisecond
 		pipe, _ := cmd.StdoutPipe()
 		if err := cmd.Start(); err != nil {
 			b.t.Error(err)
 		}
 		go func() {
-			buf := make([]byte, 64<<10)
+			buf, raw := make([]byte, 64<<10), []byte{}
 			for {
 				n, err := pipe.Read(buf)
 				b.mu.Lock()
-				_, _ = c.Write(buf[:n])
+				raw = append(raw, buf[:n]...)
+				// A piece may end within the root's name.
+				keep := 0
+				for k := 1; err == nil && k < len(b.root) && k <= len(raw); k++ {
+					if strings.HasSuffix(string(raw), b.root[:k]) {
+						keep = k
+					}
+				}
+				_, _ = c.Write(bytes.ReplaceAll(raw[:len(raw)-keep], []byte(b.root), nil))
+				raw = bytes.Clone(raw[len(raw)-keep:])
 				b.mu.Unlock()
 				if err != nil {
 					break
@@ -188,7 +206,7 @@ func setup(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &box{t: t, root: root}
+	b := &box{t: t, root: root, bin: linuxTools(t)}
 	if err := os.Mkdir(filepath.Join(b.root, "work"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -600,6 +618,7 @@ func TestNoAddresses(t *testing.T) {
 	args := map[string]m{
 		"Bash": {"command": "true"}, "BashOutput": {"bash_id": "c1"}, "KillShell": {"shell_id": "c1"},
 		"Read": {"file_path": "a"}, "Write": {"file_path": "a", "content": "a"}, "Edit": {"file_path": "a", "old_string": "a", "new_string": "b"},
+		"Glob": {"pattern": "*"}, "Grep": {"pattern": "a"},
 	}
 	secrets := []string{"127.0.0.1", "10.1.2.3", "ward.internal", "http", "dial", "lease-7", strings.TrimPrefix(srv.URL, "http://127.0.0.1:")}
 	for _, failure := range []string{"broken", "half", "503", "late", "token", "gone"} {
