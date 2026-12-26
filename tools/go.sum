@@ -1,13 +1,13 @@
-github.com/luminyra/atoll/sdk v0.0.0-20261226045218-c9fcf79899d3 h1:s7MPmsMxUJvcQp49ZEw+V8GAmd2RfAx6+kOxuXu00Cg=
-github.com/luminyra/atoll/sdk v0.0.0-20261226045218-c9fcf79899d3/go.mod h1:lSZSejoGirvWcyRIXPORzgUdxDWBTB2DgpgQNKjxn7Y=
+github.com/luminyra/atoll/sdk v0.1.0 h1:gP3IyMW8MH7rPSD6a9TEe4iCkoSU234acAgjVVMuubc=
+github.com/luminyra/atoll/sdk v0.1.0/go.mod h1:lSZSejoGirvWcyRIXPORzgUdxDWBTB2DgpgQNKjxn7Y=
 github.com/luminyra/conc v0.5.1 h1:mYmiIGKTF45qGvdkxmbHaPJvFXgJyeuiqaXD6GQNvXw=
 github.com/luminyra/conc v0.5.1/go.mod h1:wGEC8Q77KshiNth1dMiBZdFWc/IaQqQ5qmI9pHX3shk=
 github.com/luminyra/errs v0.2.0 h1:PRsmHChQ80yEfVVqBaqJVEXpW9/qd+FQqdAO9VDayB8=
 github.com/luminyra/errs v0.2.0/go.mod h1:pRhRWQl+m3AOB/Z6OMiaKUYE9e4nETwJUPhWcsCWf9c=
 github.com/luminyra/fp v0.3.0 h1:1pTdDi2gYOiZmXLiSzztl6QW+Ug6bxKJWpCMPjlMT+E=
 github.com/luminyra/fp v0.3.0/go.mod h1:PGgq34zIDXOg9MEN59SwlUvdlk0i7164DnqtDK+xYXA=
-github.com/luminyra/keel v0.5.1-0.20261225134559-c4b7ede115e8 h1:DU5w/1Q+tbNmjXzbbMoWDoGaGsmsRMTmOdUkRXi2y1U=
-github.com/luminyra/keel v0.5.1-0.20261225134559-c4b7ede115e8/go.mod h1:njuqa1zJkmGlaAoWCVyppSMqFwYrWxByklKRuGS6k0E=
+github.com/luminyra/keel v0.6.0 h1:DBVyNsGSv/THn//vcCldknLU/iJSCJIB8WFDFswlHZQ=
+github.com/luminyra/keel v0.6.0/go.mod h1:sSsTGZVMFAYNsWgn5Ej5ZQ+tg3Z1EA5MGZsHRyONh80=
 github.com/luminyra/loom v0.7.1 h1:cuIjQcKVgQ7PcfSG17eHTvES0drWakduC3S0RXuGwBc=
 github.com/luminyra/loom v0.7.1/go.mod h1:gGxGwEhNQIWYbrKPyAr2Ps06H691jAATry3TV4ynG/M=
 github.com/luminyra/resil v0.7.2 h1:gj3fhJTidFQstwK6HaUBTVtl1qCnScDnsasLCI8/4QU=

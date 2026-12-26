@@ -66,6 +66,14 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 - **Breaking:** `telemetry.otlp_endpoint` must be `host:port` or a gRPC target such as `dns:///collector:4317`; one with `http://`, `https://` or a password is refused at the start, without quoting it. A `ward.events.nats.url` needs a scheme or a port, as in `nats://nats` or `nats:4222`: a password in its place was looked up as the name of a server, and the log told it.
 - `atoll check` finds a malformed `ward.events.nats.url`, such as a host name alone, and so does the start, before it connects to anything. Until now only the attempt to connect did.
 
+## [tools 0.1.0] - 2026-12-27
+
+Released as `tools/v0.1.0`.
+
+### Added
+
+- tools: the module `github.com/luminyra/atoll/tools`, keel's tools for a sandbox of atoll.
+
 ## [sdk 0.1.0] - 2026-12-27
 
 Released as `sdk/v0.1.0`.
