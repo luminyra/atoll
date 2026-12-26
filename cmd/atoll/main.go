@@ -189,11 +189,7 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 	}
 	switch args[0] {
 	case "check":
-		if _, err := app.Load(args[1:], lookup, stdout); err != nil {
-			return err
-		}
-		_, err := fmt.Fprintln(stdout, "configuration ok")
-		return err
+		return app.Check(ctx, args[1:], o, stdout)
 	case "caller":
 		if len(args) < 2 || args[1] != "delete" {
 			return srv.UsageError(errors.New(usage))

@@ -24,11 +24,12 @@ import (
 func wardOf(t *testing.T, app, key, here string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /oauth2/revoke", func(w http.ResponseWriter, r *http.Request) {
-		if r.PostFormValue("client_id") != app || r.PostFormValue("client_secret") != key {
+	mux.HandleFunc("GET /v1/access/key", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+			return
 		}
+		_, _ = fmt.Fprintf(w, `{"appId":%q,"readOnly":true}`, app)
 	})
 	mux.HandleFunc("GET /v1/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != here {
@@ -47,10 +48,10 @@ func wardOf(t *testing.T, app, key, here string) *httptest.Server {
 func TestDeleteCallers(t *testing.T) {
 	id := func(n int) string { return fmt.Sprintf("0193c3b0-0000-7000-8000-%012d", n) }
 	here, gone, agent, limited := id(1), id(2), "machine_"+id(3), id(4)
-	ward := wardOf(t, "app", "sk_1", here)
+	ward := wardOf(t, "app", "rk_1", here)
 	url := casktest.URL(t, "ATOLL_TEST_DATABASE_URL")
 	config := filepath.Join(t.TempDir(), "atoll.toml")
-	if err := os.WriteFile(config, []byte("[ward.secret_keys]\napp = \"sk_1\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte("[ward.secret_keys]\napp = \"rk_1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	lookup := env(map[string]string{

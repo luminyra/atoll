@@ -33,6 +33,7 @@ atoll now offers what an agent needs to work in a sandbox. The API, the configur
 
 ### Changed
 
+- **Breaking:** the keys in `ward.secret_keys`, for `atoll caller delete`, must only read, `rk_`, which takes ward's of 26 December 2026 or later. With a full key, `sk_`, atoll does not start, and says which app's it is: make a read-only one at ward, put it in its place, and revoke the old one. `atoll check` asks Ward whether each key is its app's and only reads, and fails, with an error of its own, when Ward does not answer. Without keys it still connects to nothing.
 - **Breaking:** creating a sandbox names a template. The settings `template`, `image`, `cpu`, `memory_mib` and `leases.ttl` are gone.
 - **Breaking:** `users = "internal"`, `network.hosts`, `auth.issuer` and `auth.apps` are required to serve. atoll does not support code of external users.
 - **Breaking:** `/exec` is gone; use `/commands`. JSON fields are in lower case with underscores.
