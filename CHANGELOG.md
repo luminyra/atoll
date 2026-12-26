@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
+Released as `v0.10.0`.
+
 atoll now offers what an agent needs to work in a sandbox. The API, the configuration and the schema all changed, and nothing converts a database of an earlier version: drain it and start with an empty one.
 
 ### Added
