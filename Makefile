@@ -23,7 +23,7 @@ vet: ## Run static analysis
 	@for d in $(MODULES); do (cd $$d && $(GO) vet -tags=integration ./...) || exit 1; done
 
 fix: ## Fail if go fix would change a file (the CI gate)
-	@for d in $(MODULES); do out=$$(cd $$d && $(GO) fix -tags=integration -diff ./...); if [ -n "$$out" ]; then printf '%s\n' "$$out"; exit 1; fi; done
+	@for d in $(MODULES); do out=$$(cd "$$d" && $(GO) fix -tags=integration -diff ./...) || exit 1; if [ -n "$$out" ]; then printf '%s\n' "$$out"; exit 1; fi; done
 
 test: ## Run randomized race tests
 	@for d in . sdk tools; do (cd $$d && $(GO) test -race -shuffle=on -count=1 ./...) || exit 1; done
