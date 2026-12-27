@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-28
+
+Released as `v0.12.0`.
+
+### Added
+
+- `atoll upgrade-v0.1.0 BACKEND REVISION EVIDENCE_REF` and `UpgradeV010` archive a drained single-template installation in place. The command checks the original migration checksum and controller binding, keeps the complete lease and resolution history, reserves old request keys and records the upgrade in the audit trail. See [Upgrade from v0.1.0](README.md#upgrade-from-v010) for the offline procedure.
+- `GET /v1/leases?active=true` lists active leases before applying the 100-item limit, so ended jobs cannot hide a long-running workspace.
+
 ## [0.11.0] - 2026-12-27
 
 Released as `v0.11.0`.
