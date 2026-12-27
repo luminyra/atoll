@@ -10,6 +10,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **When Ward deletes an app, atoll ends every sandbox of it** and admits no other, in all of its organizations; its limits and its access to templates go too. It hears of it over NATS with `[ward.events]`, or by a webhook of Ward's configuration, and needs a Ward that sends `app.deleted`. `Service.AppDeleted` does it for a program of your own. There is nothing to configure and no database change; apps deleted before are not found by it.
 
+## [sdk 0.2.0] - 2026-12-27
+
+Released as `sdk/v0.2.0`.
+
+### Added
+
+- Sandbox.Stats reads a running lease's workload metrics from a server with the stats endpoint.
+
 ## [0.10.0] - 2026-12-27
 
 Released as `v0.10.0`.

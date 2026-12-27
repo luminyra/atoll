@@ -15,6 +15,7 @@ import atoll "github.com/luminyra/atoll/sdk"
 | Connect | `New(Config{URL, Token})`; `Token` fits the `Token` method of ward/sdk's `MachineTokens` |
 | See what there is | `Client.Templates`, `Client.Sandboxes` |
 | Get a sandbox, or one again by its ID | `Client.Create`, which waits until it runs; `Client.Sandbox` |
+| Measure the running work container | `Sandbox.Stats` returns CPU percent (nil while warming up), working-set bytes, CPU and memory limits, PIDs and cumulative block I/O. It excludes the network sidecar. |
 | Keep it, end it | `Sandbox.Extend`, `Sandbox.Stop` |
 | Run a command, or get one again by its ID | `Sandbox.Start`, `Sandbox.Command` |
 | Follow it | `Command.Stream`, a reader of its output; `Command.Wait`, `Command.Result`, `Command.Cancel` |
