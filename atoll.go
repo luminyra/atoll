@@ -283,14 +283,20 @@ func newService(db *cask.DB, c Config) (*Service, error) {
 	if err := s.identify(); err != nil {
 		return nil, err
 	}
+	audit, err := newAudit(db)
+	if err != nil {
+		return nil, err
+	}
+	s.audit = audit
+	return s, nil
+}
+
+func newAudit(db *cask.DB) (*wake.Recorder, error) {
 	store, err := wake.NewSQL(db, wake.SQLConfig{})
 	if err != nil {
 		return nil, err
 	}
-	if s.audit, err = wake.New(store, wake.Options{Chain: true}); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return wake.New(store, wake.Options{Chain: true})
 }
 
 // digest hashes parts so that no two lists of parts share a digest.

@@ -61,7 +61,8 @@ func validKey(key string) error {
 
 // Apply admits a lease of a template for the caller of token, or returns
 // the lease that an earlier Apply with the same idempotency key admitted;
-// ErrConflict when that one asked for something else. It returns ErrDenied
+// ErrConflict when that one asked for something else or was archived from
+// v0.1.0, which kept no request fingerprint. It returns ErrDenied
 // for a template the caller may not use and for a caller whom Ward deleted, ErrQuota when the caller's tenant or
 // the machine is at its limit, ErrClosed while the backend is not known to be
 // safe, and ErrBackend when another controller has taken over.
@@ -171,6 +172,10 @@ func (h apply) Handle(ctx context.Context, in applyLease) (Lease, error) {
 				"template": v.Template, "version": v.Version, "cpu": v.CPU, "memory": v.MemoryMiB, "disk": v.DiskMiB,
 				"env": cask.JSON[map[string]string]{V: in.Env}, "ttl": ttl, "max": v.MaxTTL, "backend": s.backend,
 			})
+		var cause interface{ SQLState() string }
+		if errors.As(err, &cause) && cause.SQLState() == "AT010" {
+			return refuse(ErrConflict, "the Idempotency-Key belongs to an archived lease")
+		}
 		return err
 	})
 	if reason != "" {

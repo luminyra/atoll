@@ -16,6 +16,7 @@ func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"nonsense"}, {"template"}, {"template", "nonsense"}, {"template", "publish"}, {"template", "rollback", "a"},
 		{"quota"}, {"quota", "set", "a", "1", "2"}, {"quota", "clear"}, {"resolve-absent", "a", "3"},
+		{"upgrade-v0.1.0"}, {"upgrade-v0.1.0", "backend", "revision", "-config", "atoll.toml"},
 		{"lease"}, {"lease", "stop"}, {"lease", "stop", ""}, {"lease", "stop", "-config", "atoll.toml"}, {"lease", "stop", "--actor"}, {"lease", "stop", "--actor="},
 		{"lease", "stop", "--actor", "--tenant", "a"}, {"lease", "stop", "--tenant", "a", "--tenant=b"}, {"lease", "list", "--actor", ""},
 	} {
