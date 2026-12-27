@@ -6,8 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
+Released as `v0.11.0`.
+
 ### Added
 
+- The owner of a running Docker lease can read the work container’s CPU, memory, process count and block I/O with `GET /v1/leases/{id}/stats`. The network sidecar is excluded. Programs embedding Atoll can implement `StatsProvider` to support `Service.Stats`.
 - **When Ward deletes an app, atoll ends every sandbox of it** and admits no other, in all of its organizations; its limits and its access to templates go too. It hears of it over NATS with `[ward.events]`, or by a webhook of Ward's configuration, and needs a Ward that sends `app.deleted`. `Service.AppDeleted` does it for a program of your own. There is nothing to configure and no database change; apps deleted before are not found by it.
 
 ## [sdk 0.2.0] - 2026-12-27

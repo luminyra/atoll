@@ -89,6 +89,9 @@ func (s *Service) endpoints() map[string]endpoint {
 			}
 			return s.Await(r.Context(), t, r.PathValue("id"), wait)
 		},
+		"GET /v1/leases/{id}/stats": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
+			return s.Stats(r.Context(), t, r.PathValue("id"))
+		},
 		"DELETE /v1/leases/{id}": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
 			return nil, s.Stop(r.Context(), t, r.PathValue("id"))
 		},

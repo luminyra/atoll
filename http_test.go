@@ -58,7 +58,7 @@ func answer(s *Service, r *http.Request) *httptest.ResponseRecorder {
 func TestEveryEndpointAuthenticates(t *testing.T) {
 	s := &Service{c: Config{Identity: cast()}}
 	s.c.Limits.fill()
-	if len(s.endpoints()) != 19 {
+	if len(s.endpoints()) != 20 {
 		t.Errorf("%d endpoints", len(s.endpoints()))
 	}
 	for pattern := range s.endpoints() {

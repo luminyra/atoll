@@ -38,6 +38,7 @@ type cases struct {
 	templates     writ.Query[listTemplates, []Offer]
 	apply         writ.Command[applyLease, Lease]
 	get           writ.Query[getLease, Lease]
+	stats         writ.Query[readStats, Stats]
 	list          writ.Query[listLeases, []Lease]
 	extend        writ.Command[extendLease, Lease]
 	stop          writ.Command[stopLease, struct{}]
@@ -110,6 +111,7 @@ func (s *Service) build() {
 		templates: writ.NewQuery("templates.List", offers{s}, useCase(known)...),
 		apply:     writ.NewCommand("leases.Apply", apply{s}, useCase(validate, builder)...),
 		get:       writ.NewQuery("leases.Get", get{s}, useCase(known)...),
+		stats:     writ.NewQuery("leases.Stats", stats{s}, useCase(known)...),
 		list:      writ.NewQuery("leases.List", list{s}, useCase(known)...),
 		extend:    writ.NewCommand("leases.Extend", extend{s}, useCase(validate, builder)...),
 		// Whoever lost the role may still stop what they started.

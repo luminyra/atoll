@@ -104,6 +104,7 @@ func (b *box) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
 		now := time.Now()
 		c := &running{result: atoll.Result{ID: strconv.Itoa(len(b.commands)), State: atoll.CommandRunning, StartedAt: &now, TimeoutSeconds: in.Timeout}, cancel: cancel, line: in.Command, env: in.Env}
+		initial := c.result
 		b.commands = append(b.commands, c)
 		b.mu.Unlock()
 		// Searches name paths of the sandbox: here they are beneath root.
@@ -151,7 +152,7 @@ func (b *box) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c.result.State = atoll.CommandFailed
 			}
 		}()
-		answer(c.result)
+		answer(initial)
 	case "GET commands":
 		b.mu.Lock()
 		defer b.mu.Unlock()

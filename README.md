@@ -57,6 +57,7 @@ Every request carries `Authorization: Bearer` and a Ward access token. Errors ar
 |---|---|
 | `GET /v1/templates` | The templates the caller may use |
 | `POST /v1/leases` | Create a sandbox: `{"template","ttl_seconds","env"}`, with an `Idempotency-Key` |
+| `GET /v1/leases/{id}/stats` | One sample of the running Docker work container. Includes the UTC sample time (`at`), `cpu` as a percentage of one core (null while warming up), `cpuLimit` in cores, working set `memory` and `memoryLimit` in bytes, `pids` and cumulative block I/O (`readBytes`, `writeBytes`). Excludes the network sidecar. Sampling does not keep an idle lease alive. |
 | `GET /v1/leases`, `GET /v1/leases/{id}?wait=30s` | The caller's sandboxes; one of them, once it runs or `wait` is over |
 | `POST /v1/leases/{id}/extend` | `{"ttl_seconds"}` from now, up to the template's `max_ttl` |
 | `DELETE /v1/leases/{id}` | End it |
