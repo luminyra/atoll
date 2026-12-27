@@ -58,15 +58,24 @@ func (s *Service) List(ctx context.Context, token string) ([]Lease, error) {
 }
 
 // listLeases is the input of List.
-type listLeases struct{ Token string }
+type listLeases struct {
+	Token  string
+	Active bool
+}
 
 func (in listLeases) bearer() string { return in.Token }
 
 type list struct{ s *Service }
 
-func (h list) Handle(ctx context.Context, _ listLeases) ([]Lease, error) {
+func (h list) Handle(ctx context.Context, in listLeases) ([]Lease, error) {
 	c := callerOf(ctx)
-	rows, err := h.s.db.List[lease](ctx, "SELECT "+columns+" FROM leases WHERE tenant=@tenant AND actor=@actor AND backend=@backend ORDER BY created_at DESC, id LIMIT @limit",
+	query := "SELECT " + columns + " FROM leases WHERE tenant=@tenant AND actor=@actor AND backend=@backend"
+	// Filter before applying the limit. Ended jobs must not hide long-lived
+	// workspaces from the caller's resource overview.
+	if in.Active {
+		query += " AND actual <> 'gone'"
+	}
+	rows, err := h.s.db.List[lease](ctx, query+" ORDER BY created_at DESC, id LIMIT @limit",
 		cask.Args{"tenant": c.tenant(), "actor": c.ID, "backend": h.s.backend, "limit": maxList})
 	out := make([]Lease, len(rows))
 	for i, l := range rows {

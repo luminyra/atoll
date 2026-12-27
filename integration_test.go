@@ -127,6 +127,33 @@ func inspect(t *testing.T, s *Service, token, lease, id, want, reason string) Co
 	return c
 }
 
+func TestListActiveLeases(t *testing.T) {
+	s := ready(t, newFake(), Config{})
+	l := begin(t, s, "alice", "long-lived")
+	execute(t, s, `INSERT INTO leases (id, tenant, actor, request, input_hash, template, version, cpu, memory_mib, disk_mib,
+		desired, actual, backend, expires, max_expires, created_at)
+		SELECT gen_random_uuid(), tenant, actor, 'ended-' || i, input_hash, template, version, cpu, memory_mib, disk_mib,
+			'gone', 'gone', backend, expires, max_expires, created_at + interval '1 second'
+		FROM leases CROSS JOIN generate_series(1, 100) i WHERE id=$1`, l.ID)
+	recent, err := s.List(t.Context(), "alice")
+	if err != nil || len(recent) != maxList || recent[0].State != "ended" {
+		t.Fatalf("recent leases: %d, %v", len(recent), err)
+	}
+	for _, token := range []string{"alice", "bob"} {
+		w := answer(s, request("GET /v1/leases?active=true", token, "", ""))
+		var body struct {
+			Active bool `json:"active_only"`
+			Leases []Lease
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || !body.Active {
+			t.Fatalf("%s: %d %s", token, w.Code, w.Body)
+		}
+		if token == "alice" && (len(body.Leases) != 1 || body.Leases[0].ID != l.ID) || token == "bob" && len(body.Leases) != 0 {
+			t.Fatalf("%s: unexpected leases: %+v", token, body.Leases)
+		}
+	}
+}
+
 // TestTenantsApart calls every endpoint for alice's lease and command as
 // everybody else. The answers must be those for a lease that does not exist,
 // and nothing may change.

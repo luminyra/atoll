@@ -79,6 +79,14 @@ func (s *Service) endpoints() map[string]endpoint {
 			return s.Apply(r.Context(), t, r.Header.Get("Idempotency-Key"), in)
 		},
 		"GET /v1/leases": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
+			switch r.URL.Query().Get("active") {
+			case "true":
+				list, err := s.cmd().list.Handle(r.Context(), listLeases{Token: t, Active: true})
+				return map[string]any{"leases": list, "active_only": true}, err
+			case "", "false":
+			default:
+				return nil, refuse(isle.ErrInvalid, "active must be true or false")
+			}
 			list, err := s.List(r.Context(), t)
 			return map[string]any{"leases": list}, err
 		},
