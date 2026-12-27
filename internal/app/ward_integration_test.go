@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -153,7 +154,7 @@ func TestWardDeletions(t *testing.T) {
 // A webhook that arrives while atoll migrates is refused, for Ward to send
 // again.
 func TestDeletionBeforeTheController(t *testing.T) {
-	if err := deletions(new(deleter)).Handle(t.Context(), "e1", body(t, event.UserDeleted, "app", "user_1")); err == nil {
+	if err := deletions(new(deleter), nil, slog.Default()).Handle(t.Context(), "e1", body(t, event.UserDeleted, "app", "user_1")); err == nil {
 		t.Fatal("taken before there is a controller")
 	}
 }

@@ -18,14 +18,25 @@ func (s *Service) CallerDeleted(ctx context.Context, app, id string, at time.Tim
 	return err
 }
 
-// deleteCaller is the input of CallerDeleted.
+// AppDeleted ends every sandbox of an app that Ward deleted, and admits no other
+// for anybody of it, as CallerDeleted does for one caller. The limits that its
+// organizations and users had of their own go, and so does its access to
+// templates. A deletion that is told again changes nothing.
+func (s *Service) AppDeleted(ctx context.Context, app string, at time.Time) error {
+	_, err := s.cmd().deleteCaller.Handle(ctx, deleteCaller{App: app, Everybody: true, At: at})
+	return err
+}
+
+// deleteCaller is the input of CallerDeleted and, with Everybody and no ID, of
+// AppDeleted. No ID in deleted_callers stands for everybody of the app.
 type deleteCaller struct {
-	App, ID string
-	At      time.Time
+	App, ID   string
+	Everybody bool
+	At        time.Time
 }
 
 func (in deleteCaller) Validate() error {
-	if in.App == "" || in.ID == "" {
+	if in.App == "" || in.Everybody != (in.ID == "") {
 		return refuse(isle.ErrInvalid, "an app and an ID are required")
 	}
 	return nil
@@ -48,32 +59,42 @@ func (h callerDeletion) Handle(ctx context.Context, in deleteCaller) (struct{}, 
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return struct{}{}, err
 	}
-	own, err := db.List[string](ctx, "DELETE FROM quotas WHERE tenant=@own RETURNING tenant", args)
+	reason, quotas, actor := "caller_deleted", "tenant=@own", "actor=@id AND "
+	if in.Everybody {
+		reason, quotas, actor = "app_deleted", "starts_with(tenant,@app||'/')", ""
+	}
+	own, err := db.List[string](ctx, "DELETE FROM quotas WHERE "+quotas+" RETURNING tenant", args)
 	if err != nil {
 		return struct{}{}, err
 	}
 	for _, tenant := range own {
-		if err := h.s.record(ctx, "", "quota.clear", "tenant", tenant, map[string]any{"reason": "caller_deleted"}); err != nil {
+		if err := h.s.record(ctx, "", "quota.clear", "tenant", tenant, map[string]any{"reason": reason}); err != nil {
 			return struct{}{}, err
 		}
 	}
 	ended, err := db.List[lease](ctx, `UPDATE leases SET desired='gone',end_reason='revoked'
- WHERE actor=@id AND starts_with(tenant,@app||'/') AND desired='running' AND actual<>'gone' RETURNING `+columns, args)
+ WHERE `+actor+`starts_with(tenant,@app||'/') AND desired='running' AND actual<>'gone' RETURNING `+columns, args)
 	if err != nil {
 		return struct{}{}, err
 	}
 	for _, l := range ended {
-		if err := h.s.record(ctx, "", "lease.stop", "lease", l.ID, map[string]any{"tenant": l.Tenant, "actor": l.Actor, "template": l.Template, "version": l.Version, "reason": "caller_deleted"}); err != nil {
+		if err := h.s.record(ctx, "", "lease.stop", "lease", l.ID, map[string]any{"tenant": l.Tenant, "actor": l.Actor, "template": l.Template, "version": l.Version, "reason": reason}); err != nil {
 			return struct{}{}, err
 		}
+	}
+	if in.Everybody {
+		if _, err := db.Exec(ctx, "DELETE FROM template_access WHERE app_id=@app", args); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, h.s.record(ctx, "", "app.delete", "app", in.App, map[string]any{"leases": len(ended)})
 	}
 	return struct{}{}, h.s.record(ctx, "", "caller.delete", "caller", in.ID, map[string]any{"app": in.App, "leases": len(ended)})
 }
 
-// deleted reports whether Ward deleted the caller. Under the lock of the
+// deleted reports whether Ward deleted the caller, or their app. Under the lock of the
 // controller binding, the answer holds until the transaction ends.
 func (s *Service) deleted(ctx context.Context, c Caller) (bool, error) {
-	return s.db.Get[bool](ctx, "SELECT EXISTS(SELECT 1 FROM deleted_callers WHERE app_id=@app AND id=@id)", cask.Args{"app": c.App, "id": c.ID})
+	return s.db.Get[bool](ctx, "SELECT EXISTS(SELECT 1 FROM deleted_callers WHERE app_id=@app AND id IN (@id,''))", cask.Args{"app": c.App, "id": c.ID})
 }
 
 // Holdings are what a caller has: active leases, and whether an operator gave

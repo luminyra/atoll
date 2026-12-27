@@ -30,6 +30,7 @@ import (
 	"github.com/luminyra/tick"
 	"github.com/luminyra/ward/authz"
 	ward "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	"github.com/luminyra/writ"
 	"github.com/luminyra/writ/otelwrit"
 )
@@ -262,11 +263,12 @@ func newService(c *ioc.Container) (*Service, error) {
 	lifecycle.Check("postgres", db.Ping)
 
 	var deleter deleter
+	directory := &apps.Directory{URL: client.Origin, Client: client.Client}
 	addrs := map[string]func() net.Addr{}
 	if !cfg.Internal.Disabled {
 		routes := map[string]http.Handler{"GET /metrics": ins.PrometheusHandler()}
 		if hook := cfg.Ward.Webhook; hook.configured() {
-			h, err := ward.Webhook{Events: deletions(&deleter), Secrets: hook.Secrets, AppSecrets: hook.AppSecrets, Logger: logger}.Handler()
+			h, err := ward.Webhook{Events: deletions(&deleter, directory, logger), Secrets: hook.Secrets, AppSecrets: hook.AppSecrets, Logger: logger}.Handler()
 			if err != nil {
 				return nil, srv.UsageError(fmt.Errorf("ward.webhook: %w", err))
 			}
@@ -340,7 +342,7 @@ func newService(c *ioc.Container) (*Service, error) {
 	lifecycle.Add(srv.Hook("reconciler", scheduler.Start, scheduler.Shutdown))
 	lifecycle.Add(srv.Worker("dispatcher", func(ctx context.Context) error { return serving.Load().Dispatch(ctx) }))
 	if cfg.Ward.Events.Enabled {
-		consumer, closeNATS, err := wardConsumer(cfg.Ward.Events, &deleter, logger)
+		consumer, closeNATS, err := wardConsumer(cfg.Ward.Events, &deleter, directory, logger)
 		if err != nil {
 			return nil, srv.UsageError(redact("ward.events", err, cfg))
 		}

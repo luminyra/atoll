@@ -1212,6 +1212,56 @@ func TestStopLeases(t *testing.T) {
 	}
 }
 
+// TestAppDeleted: every sandbox of an app that Ward deleted ends, and nobody of
+// it gets another. Another app keeps its own.
+func TestAppDeleted(t *testing.T) {
+	ctx := t.Context()
+	s := ready(t, newFake(), Config{Limits: Limits{Leases: 5}})
+	alice, agent := begin(t, s, "alice", "one"), begin(t, s, "agent", "one")
+	if err := s.SetQuota(ctx, "op", "app/org/org", &Quota{Leases: 9, CPU: 9, MemoryMiB: 9999}); err != nil {
+		t.Fatal(err)
+	}
+	// An app whose ID begins as this one's does.
+	execute(t, s, `INSERT INTO leases SELECT (jsonb_populate_record(l, jsonb_build_object('id', gen_random_uuid(), 'tenant', 'app2/org/org', 'external_id', 'other'))).* FROM leases l WHERE id = $1`, alice.ID)
+	execute(t, s, "INSERT INTO template_access VALUES ('build', 'app', 'late'), ('build', 'app2', '') ON CONFLICT DO NOTHING")
+	if err := s.AppDeleted(ctx, "", time.Now()); !errors.Is(err, isle.ErrInvalid) {
+		t.Errorf("no app: %v", err)
+	}
+	for range 2 { // told again, it changes nothing.
+		if err := s.AppDeleted(ctx, "app", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for token, id := range map[string]string{"alice": alice.ID, "agent": agent.ID} {
+		if l := state(t, s, token, id, "stopping"); l.EndReason != "revoked" {
+			t.Errorf("%+v", l)
+		}
+		if _, err := s.Apply(ctx, token, "late", Order{Template: "build"}); !errors.Is(err, ErrDenied) {
+			t.Errorf("%s gets another: %v", token, err)
+		}
+	}
+	count := func(query string) int {
+		t.Helper()
+		n, err := s.db.Get[int](ctx, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count("SELECT count(*) FROM quotas WHERE starts_with(tenant,'app/')") + count("SELECT count(*) FROM template_access WHERE app_id='app'"); n != 0 {
+		t.Errorf("%d limits and templates of the app are left", n)
+	}
+	if n := count("SELECT count(*) FROM leases WHERE tenant='app2/org/org' AND desired='running'"); n != 1 {
+		t.Error("another app's sandbox ends")
+	}
+	if n := count("SELECT count(*) FROM template_access WHERE app_id='app2'"); n != 1 {
+		t.Error("another app loses its template")
+	}
+	if n := count("SELECT count(*) FROM wake_events WHERE action='app.delete' AND resource_id='app'"); n != 1 {
+		t.Errorf("%d records of it", n)
+	}
+}
+
 // TestCallerDeleted: the sandboxes of whom Ward deleted end, wherever they
 // are in their making, their places are free once the provider confirmed it,
 // and no token gets them another. Everybody else keeps theirs.
