@@ -1,0 +1,14 @@
+# Publish with: atoll template publish template-offline.toml -config atoll.toml
+# Replace the sample Ward app ID with the app that should receive this offer.
+name = "alpine-offline"
+# Official multi-platform Alpine 3.23, including BusyBox command and file tools.
+image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+cpu = 1
+memory_mib = 256
+default_ttl = "15m"
+max_ttl = "2h"
+allow = ["01a2a2b4-0000-7000-8000-000000000000"]
+
+# The sandbox starts in /work. Both /work and /tmp are writable tmpfs mounts.
+# Offline mode leaves public, domains, previews, credentials, warm and
+# disk_mib at their empty or zero defaults.
