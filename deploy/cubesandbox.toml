@@ -1,0 +1,34 @@
+# Example Atoll controller configuration. Supply ATOLL_PROVIDER_KEY_FILE and
+# ATOLL_DATABASE_URL separately and replace the image digests, IDs and origins.
+provider = "cubesandbox"
+isolation = "microvm"
+users = "internal"
+backend_id = "cube-dev"
+origin = "http://127.0.0.1:3000"
+probe_image = "registry.example/atoll/cube-probe@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+ward_origin = "https://ward.example.com"
+
+[auth]
+issuer = "https://ward.example.com"
+apps = ["REPLACE_WITH_WARD_APP"]
+
+[cube]
+proxy_origin = "http://127.0.0.1:8080" # Set to the actual CubeProxy listener.
+sandbox_domain = "cube.app"
+revision = "replace-with-your-deployment-revision"
+state_dir = "/var/lib/atoll/cube-state"
+storage_paths = ["/data/cubelet"] # Dedicated, mounted storage of every eligible worker.
+
+[cube.templates]
+"registry.example/atoll/cube-probe@sha256:0000000000000000000000000000000000000000000000000000000000000000" = "REPLACE_WITH_PROBE_TEMPLATE_ID"
+"registry.example/atoll/cube-work@sha256:1111111111111111111111111111111111111111111111111111111111111111" = "REPLACE_WITH_WORK_TEMPLATE_ID"
+
+[network]
+# Include every worker address and any public or translated addresses reaching it.
+hosts = ["REPLACE_WITH_WORKER_ADDRESS"]
+# no_public_address = true # Only if none can be reached at a public address.
+
+[disk]
+# Confirm the dedicated worker storage before enabling admissions.
+# separate_partition = true
+min_free_mib = 10240

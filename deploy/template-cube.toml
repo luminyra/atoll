@@ -1,0 +1,8 @@
+name = "cube-work"
+# Use the workload image digest in cube.templates. Match its published resources.
+image = "registry.example/atoll/cube-work@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+cpu = 1
+memory_mib = 512
+default_ttl = "15m"
+max_ttl = "2h"
+allow = ["REPLACE_WITH_WARD_APP"]
