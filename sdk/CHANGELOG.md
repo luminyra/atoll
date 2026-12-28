@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Client.ActiveSandboxes` lists up to 100 active leases for the caller with Atoll v0.12.0 or later. If the server ignores the filter, the error matches `errors.ErrUnsupported`.
+
 ## [0.2.0] - 2026-12-27
 
 Released as `v0.2.0`.

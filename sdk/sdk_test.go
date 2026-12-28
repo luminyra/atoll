@@ -339,6 +339,9 @@ func TestSandboxes(t *testing.T) {
 		case "GET /v1/templates":
 			write(w, 200, `{"templates":[{"name":"build","version":2,"domains":["example.com"]}]}`)
 		case "GET /v1/leases":
+			if r.URL.RawQuery != "" {
+				t.Errorf("unexpected list filter: %s", r.URL.RawQuery)
+			}
 			write(w, 200, `{"leases":[{"id":"s1","state":"ended","end_reason":"expired"}]}`)
 		case "POST /v1/leases/s1/extend":
 			if b, _ := io.ReadAll(r.Body); string(b) != `{"ttl_seconds":60}` {
@@ -362,6 +365,43 @@ func TestSandboxes(t *testing.T) {
 	}
 	if err := c.Sandbox("s1").Stop(t.Context()); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestActiveSandboxes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+		err  error
+	}{
+		{"active", `{"active_only":true,"leases":[{"id":"starting","state":"starting"},{"id":"running","state":"running"},{"id":"stopping","state":"stopping"}]}`, []string{"starting", "running", "stopping"}, nil},
+		{"empty", `{"active_only":true,"leases":[]}`, nil, nil},
+		{"legacy", `{"leases":[{"id":"ended","state":"ended"}]}`, nil, errors.ErrUnsupported},
+		{"unconfirmed", `{"active_only":false,"leases":[]}`, nil, errors.ErrUnsupported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/leases?active=true" || r.Header.Get("Authorization") != "Bearer tok" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+				}
+				write(w, http.StatusOK, tc.body)
+			})
+			got, err := c.ActiveSandboxes(t.Context())
+			if !errors.Is(err, tc.err) || err != nil && got != nil || len(got) != len(tc.want) {
+				t.Fatalf("ActiveSandboxes = %v, %v", got, err)
+			}
+			for i, id := range tc.want {
+				if got[i].ID != id {
+					t.Errorf("lease %d = %q, want %q", i, got[i].ID, id)
+				}
+			}
+		})
+	}
+
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) })
+	if got, err := c.ActiveSandboxes(t.Context()); !errors.Is(err, ErrDenied) || got != nil {
+		t.Fatalf("denied request = %v, %v", got, err)
 	}
 }
 

@@ -150,11 +150,29 @@ func (s *Sandbox) ready(ctx context.Context, info Info) (err error) {
 // Sandbox returns the caller's sandbox of an ID, without asking atoll.
 func (c *Client) Sandbox(id string) *Sandbox { return &Sandbox{c, id} }
 
-// Sandboxes returns the caller's latest sandboxes, ended ones too.
+// Sandboxes returns up to 100 of the caller's latest sandboxes, ended ones too.
 func (c *Client) Sandboxes(ctx context.Context) ([]Info, error) {
 	var out struct{ Leases []Info }
 	err := c.call(ctx, http.MethodGet, "/leases", "", nil, &out, 0)
 	return out.Leases, err
+}
+
+// ActiveSandboxes returns up to 100 of the caller's latest sandboxes that
+// have not ended. Atoll v0.12.0 and later filter before applying the limit.
+// If the server does not confirm the filter, the error matches
+// errors.ErrUnsupported and no list is returned.
+func (c *Client) ActiveSandboxes(ctx context.Context) ([]Info, error) {
+	var out struct {
+		Leases     []Info
+		ActiveOnly bool `json:"active_only"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/leases?active=true", "", nil, &out, 0); err != nil {
+		return nil, err
+	}
+	if !out.ActiveOnly {
+		return nil, fmt.Errorf("atoll: server did not confirm active lease filtering: %w", errors.ErrUnsupported)
+	}
+	return out.Leases, nil
 }
 
 // ID returns the sandbox's ID.
@@ -192,9 +210,11 @@ type File struct {
 
 func (s *Sandbox) file(path string) string { return s.path("/files?path=" + url.QueryEscape(path)) }
 
-// Upload writes a file, given by its absolute path, replacing it and making
-// its directories. It is not repeated when atoll does not answer, and may
-// then leave a part of the file.
+// Upload atomically replaces a regular file at an absolute path, creating parent
+// directories as needed. A failed transfer keeps the old contents. If the
+// reply to the final rename is lost, the file may already have been replaced.
+// The SDK does not retry uploads. Older servers without atomic replacement
+// may leave a partial file after interruption.
 func (s *Sandbox) Upload(ctx context.Context, path string, r io.Reader) error {
 	length := int64(-1)
 	switch v := r.(type) {
