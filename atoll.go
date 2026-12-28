@@ -8,208 +8,249 @@ package atoll
 
 import (
 	"context"
-	"crypto/sha256"
-	"embed"
-	"encoding/hex"
 	"errors"
-	"io/fs"
+	"fmt"
+	"io"
+	"net/http"
 	"net/netip"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	adaptercrew "github.com/luminyra/atoll/internal/adapter/crew"
+	"github.com/luminyra/atoll/internal/adapter/persistence"
+	adapterprovider "github.com/luminyra/atoll/internal/adapter/provider"
+	adapterward "github.com/luminyra/atoll/internal/adapter/ward"
+	"github.com/luminyra/atoll/internal/application/sandboxes"
+	"github.com/luminyra/atoll/internal/domain/sandbox"
+	porthttp "github.com/luminyra/atoll/internal/port/http"
 	"github.com/luminyra/cask"
 	"github.com/luminyra/crew"
 	"github.com/luminyra/isle"
+	"github.com/luminyra/tick"
 	"github.com/luminyra/wake"
 	"github.com/luminyra/ward/authz"
+	ward "github.com/luminyra/ward/sdk"
 	"github.com/luminyra/writ"
 )
 
+// Domain sentinel errors exported at the package facade.
 var (
-	ErrBackend = errors.New("atoll: restore original backend and drain active leases before switching")
-	ErrQuota   = errors.New("atoll: limit reached")
-	ErrStale   = errors.New("atoll: lease or session no longer current")
-	// ErrConflict is an idempotency key that was used with another request.
-	ErrConflict = errors.New("atoll: idempotency key used for another request")
-	// ErrClosed refuses new leases while nothing shows that the backend
-	// contains its sandboxes, or while its disk is nearly full.
-	ErrClosed = errors.New("atoll: no new leases")
-	// ErrUnauthenticated is a missing, invalid or expired token.
-	ErrUnauthenticated = errors.New("atoll: not authenticated")
+	ErrBackend         = sandbox.ErrBackend
+	ErrQuota           = sandbox.ErrQuota
+	ErrStale           = sandbox.ErrStale
+	ErrConflict        = sandbox.ErrConflict
+	ErrClosed          = sandbox.ErrClosed
+	ErrUnauthenticated = sandbox.ErrUnauthenticated
 	// ErrDenied is a refused operation, and the answer for whatever is not
 	// the caller's own, whether or not it exists.
 	ErrDenied = authz.ErrDenied
 )
 
-// refusal is an error whose text may be shown to the caller.
-type refusal struct {
-	cause error
-	text  string
-}
+const (
+	// DefaultProbeImage is Alpine 3.23.
+	DefaultProbeImage = sandbox.DefaultProbeImage
+	// ReviewThreshold is the number of unsuccessful lookups after which an
+	// uncertain lease is listed for review.
+	ReviewThreshold = sandbox.ReviewThreshold
+)
 
-func (r *refusal) Error() string { return r.cause.Error() + ": " + r.text }
-func (r *refusal) Unwrap() error { return r.cause }
-
-func refuse(cause error, text string) error { return &refusal{cause, text} }
+// Domain type aliases re-exported for compatibility.
+type (
+	Caller          = sandbox.Caller
+	Limits          = sandbox.Limits
+	Disk            = sandbox.Disk
+	Quota           = sandbox.Quota
+	Lease           = sandbox.Lease
+	LeaseFilter     = sandbox.LeaseFilter
+	ActiveLease     = sandbox.ActiveLease
+	Unresolved      = sandbox.Unresolved
+	Counts          = sandbox.Counts
+	Holdings        = sandbox.Holdings
+	Order           = sandbox.Order
+	Offer           = sandbox.Offer
+	Template        = sandbox.Template
+	TemplateVersion = sandbox.TemplateVersion
+	Credential      = sandbox.Credential
+	Command         = sandbox.Command
+	Run             = sandbox.Run
+	Output          = sandbox.Output
+	File            = sandbox.File
+	Preview         = sandbox.Preview
+	Verification    = sandbox.Verification
+	Check           = sandbox.Check
+	Observer        = sandboxes.Observer
+	Stats           = isle.Stats
+	StatsProvider   = isle.StatsProvider
+)
 
 // Provider is a backend that can do all that atoll offers.
-type Provider interface {
-	isle.Provider
-	isle.Commander
-	isle.Files
-	isle.Executor
-	isle.Extender
-	isle.EgressChecker
-	isle.Versioner
+type Provider = adapterprovider.Backend
+
+// Identity tells who a token is of and whether they may have sandboxes.
+type Identity = sandboxes.Identity
+
+// WardIdentity asks a Ward: Verifier checks tokens with Ward's public keys,
+// and Authz looks callers up.
+type WardIdentity struct {
+	Verifier *ward.Verifier
+	Authz    *authz.Client
 }
 
-// Limits bound what tenants use. New fills zero fields with the defaults
-// named here.
-type Limits struct {
-	// Leases, CPU and MemoryMiB bound the active leases of one tenant, an
-	// organization or a person without one: 5, 8 and 16384. A row in quotas
-	// replaces them for its tenant.
-	Leases, CPU, MemoryMiB int
-	// TotalLeases, TotalCPU and TotalMemoryMiB bound those of all tenants
-	// together, to protect the machine: 20, 16 and 32768.
-	TotalLeases, TotalCPU, TotalMemoryMiB int
-	// Commands bounds the commands that run at once in a sandbox: 4.
-	Commands int
-	// FileBytes bounds one file up or down: 512 MiB.
-	FileBytes int64
-	// OutputBytes bounds the output of one command: 64 MiB. A command found
-	// over it is canceled.
-	OutputBytes int64
+func (w WardIdentity) Verify(ctx context.Context, token string) (Caller, error) {
+	c, err := adapterward.Identity{Verifier: w.Verifier, Authz: w.Authz}.Verify(ctx, token)
+	return c, bridgeError(err)
 }
 
-func (l *Limits) fill() {
-	for _, f := range []struct {
-		v *int
-		d int
-	}{{&l.Leases, 5}, {&l.CPU, 8}, {&l.MemoryMiB, 16384}, {&l.TotalLeases, 20}, {&l.TotalCPU, 16}, {&l.TotalMemoryMiB, 32768}, {&l.Commands, 4}} {
-		if *f.v == 0 {
-			*f.v = f.d
-		}
-	}
-	if l.FileBytes == 0 {
-		l.FileBytes = 512 << 20
-	}
-	if l.OutputBytes == 0 {
-		l.OutputBytes = 64 << 20
+func (w WardIdentity) Builder(ctx context.Context, token string) (Caller, error) {
+	c, err := adapterward.Identity{Verifier: w.Verifier, Authz: w.Authz}.Builder(ctx, token)
+	return c, bridgeError(err)
+}
+
+// Definition is a version of a template to publish, and who may use the
+// template.
+type Definition struct {
+	Name        string        `toml:"name"`
+	Image       string        `toml:"image"`
+	CPU         int           `toml:"cpu"`
+	MemoryMiB   int           `toml:"memory_mib"`
+	DiskMiB     int           `toml:"disk_mib"`
+	DefaultTTL  time.Duration `toml:"default_ttl"`
+	MaxTTL      time.Duration `toml:"max_ttl"`
+	Public      bool          `toml:"public"`
+	Domains     []string      `toml:"domains"`
+	Previews    bool          `toml:"previews"`
+	Credentials []Credential  `toml:"credentials"`
+	Warm        int           `toml:"warm"`
+	Allow       []string      `toml:"allow"`
+}
+
+func (d Definition) toDomain() sandbox.Definition {
+	return sandbox.Definition{
+		Name: d.Name, Image: d.Image, CPU: d.CPU, MemoryMiB: d.MemoryMiB, DiskMiB: d.DiskMiB,
+		DefaultTTL: d.DefaultTTL, MaxTTL: d.MaxTTL, Public: d.Public, Domains: d.Domains,
+		Previews: d.Previews, Credentials: d.Credentials, Warm: d.Warm, Allow: d.Allow,
 	}
 }
 
+// Validate checks every invariant of d.
+func (d Definition) Validate() error {
+	return bridgeError(d.toDomain().Validate())
+}
+
+// CheckHosts returns an error for a Config.Hosts that cannot be the addresses
+// of a machine.
+func CheckHosts(hosts []netip.Prefix, noPublicAddress bool) error {
+	return bridgeError(sandbox.CheckHosts(hosts, noPublicAddress))
+}
+
+// CheckPreviewURL returns an error matching isle.ErrInvalid unless u can be
+// Config.PreviewURL.
+func CheckPreviewURL(u string) error {
+	return bridgeError(sandbox.CheckPreviewURL(u))
+}
+
+// UpgradeV010 archives a drained v0.1.0 installation and installs the current
+// schema.
+func UpgradeV010(ctx context.Context, db *cask.DB, backend, revision, evidence string) error {
+	return persistence.UpgradeV010(ctx, db, backend, revision, evidence)
+}
+
+// Config configures an atoll Service.
 type Config struct {
-	// BackendID distinguishes clusters or accounts sharing the same endpoint.
-	// It is required unless Provider implements isle.Identifier.
-	BackendID string
-	// Identity tells who calls. The operators' part of a Service, and its
-	// reconciler, do without.
-	Identity Identity
-	Provider Provider
-	// Hosts are the addresses of the machine that runs the sandboxes, and
-	// whatever else on the public Internet they must not reach. Every
-	// sandbox is denied them, as it is every internal network. At least one
-	// is required, and must pass CheckHosts: only its operator knows the
-	// public address of a machine.
-	Hosts []netip.Prefix
-	// NoPublicAddress confirms that the machine has no address on the public
-	// Internet, not one that a router or a cloud translates for it either.
-	// Without it, one of Hosts must be public.
+	BackendID       string
+	Identity        Identity
+	Provider        Provider
+	Hosts           []netip.Prefix
 	NoPublicAddress bool
-	// Local says that the sandboxes' machine is the one atoll runs on. Verify
-	// then also finds public addresses of it that Hosts lacks.
-	Local bool
-	// ProbeImage runs atoll's own sandboxes, those of Verify and of the disk
-	// readings. It needs sh, nc, wget, ip and df, as Alpine has. Empty uses
-	// DefaultProbeImage.
-	ProbeImage string
-	// PreviewURL is where PreviewHandler is reached, such as
-	// https://*.preview.example.com, each preview at a name of its own. Empty
-	// serves none. It must be https, or http beneath localhost. Provider must
-	// implement isle.Porter.
-	PreviewURL string
-	// Credentials are the values of the credentials that templates name. A
-	// sandbox keeps those it was made with. The provider must offer them.
-	Credentials map[string]string
-	// WarmFor is how long after a lease of a template sandboxes of it are kept
-	// in advance, for templates with warm: 30 minutes.
-	WarmFor time.Duration
-	Limits  Limits
-	// Disk watches the free space of the machine; its zero value does not.
-	Disk Disk
-	// Parallel is how many leases the reconciler handles at once: 8.
-	Parallel int
-	Crew     *crew.Hub
-	// Layers wrap every use case and transition of the controller,
-	// outermost first, such as otelwrit.Middleware(ins) of
-	// github.com/luminyra/writ/otelwrit to trace and measure them.
-	Layers []writ.Layer
+	Local           bool
+	ProbeImage      string
+	PreviewURL      string
+	Credentials     map[string]string
+	WarmFor         time.Duration
+	Limits          Limits
+	Disk            Disk
+	// ReadStorage measures the backing storage of a remote VM cluster, in MiB.
+	ReadStorage func(context.Context) (totalMiB, freeMiB int64, err error)
+	Parallel    int
+	Crew        *crew.Hub
+	Layers      []writ.Layer
 	Observer
 }
 
-// DefaultProbeImage is Alpine 3.23.
-const DefaultProbeImage = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
-
-// Disk closes admission while the disk under the sandboxes is nearly full.
-// No API tells what one sandbox uses, so atoll reads the free space in a
-// sandbox of its own, every Interval.
-type Disk struct {
-	Interval   time.Duration
-	MinFreeMiB int64
-	// Separate confirms that the backend keeps all that sandboxes write on a
-	// partition of its own, so that a sandbox which fills it does not take
-	// the machine down. Leases are admitted with it, or when Verify found
-	// that every place a sandbox can write to is limited.
-	Separate bool
+// versionCache bridges Service.version with sandboxes.VersionCache.
+type versionCache struct {
+	sync.Mutex
+	value string
+	at    time.Time
 }
 
-// Observer is told what metrics need. Its functions may be nil.
-type Observer struct {
-	// Started is told how long a lease took from its request to a sandbox
-	// that is ready.
-	Started func(time.Duration)
-	// Refused is told why a lease was not admitted: tenant, capacity,
-	// unverified, disk or backend.
-	Refused func(reason string)
-}
-
-func (o Observer) refused(reason string) {
-	if o.Refused != nil {
-		o.Refused(reason)
+func (v *versionCache) Get(maxAge time.Duration) (string, bool) {
+	v.Lock()
+	defer v.Unlock()
+	if v.value != "" && time.Since(v.at) < maxAge {
+		return v.value, true
 	}
+	return "", false
 }
 
+func (v *versionCache) Set(val string) {
+	v.Lock()
+	v.value, v.at = val, time.Now()
+	v.Unlock()
+}
+
+func (v *versionCache) Reset() {
+	v.Lock()
+	v.value, v.at = "", time.Time{}
+	v.Unlock()
+}
+
+// identityBridge normalizes errors returned by custom Identity implementations
+// (such as tests returning authz.ErrDenied or authz.ErrUnavailable) into
+// sandbox domain errors while preserving the original error chain.
+type identityBridge struct {
+	get func() Identity
+}
+
+func (b identityBridge) Verify(ctx context.Context, token string) (sandbox.Caller, error) {
+	id := b.get()
+	if id == nil {
+		return sandbox.Caller{}, sandbox.ErrUnauthenticated
+	}
+	c, err := id.Verify(ctx, token)
+	return c, normalizeInputError(err)
+}
+
+func (b identityBridge) Builder(ctx context.Context, token string) (sandbox.Caller, error) {
+	id := b.get()
+	if id == nil {
+		return sandbox.Caller{}, sandbox.ErrUnauthenticated
+	}
+	c, err := id.Builder(ctx, token)
+	return c, normalizeInputError(err)
+}
+
+// Service is the thin root-package facade over internal/application/sandboxes,
+// internal/adapter/*, and internal/port/http.
 type Service struct {
-	db      *cask.DB
-	c       Config
-	audit   *wake.Recorder
-	backend string
-	// denied are the networks of every sandbox's policy, and deniedHash
-	// names them.
+	db         *cask.DB
+	c          Config
+	audit      *wake.Recorder
+	backend    string
 	denied     []netip.Prefix
 	deniedHash string
+	site       *sandbox.PreviewSite
 
-	// site and ports are nil without previews.
-	site  *previewSite
-	ports isle.Porter
+	appOnce sync.Once
+	app     *sandboxes.Service
 
-	once  sync.Once
-	cases cases
-
-	queue queue
-
-	version struct {
+	queue struct {
 		sync.Mutex
-		value string
-		at    time.Time
+		open bool
 	}
-}
 
-//go:embed migrations/*.sql
-var migrations embed.FS
+	version versionCache
+}
 
 // New migrates db and returns the controller of c.Provider's sandboxes.
 func New(ctx context.Context, db *cask.DB, c Config) (*Service, error) {
@@ -230,16 +271,20 @@ func New(ctx context.Context, db *cask.DB, c Config) (*Service, error) {
 	if !caps.Background || !caps.Files || !caps.Extend || !caps.Egress || len(c.Credentials) > 0 && !caps.Credentials {
 		return nil, isle.ErrUnsupported
 	}
-	schema, err := fs.Sub(migrations, "migrations")
+	if err := persistence.Migrate(ctx, db); err != nil {
+		return nil, err
+	}
+	// Re-run New's bind step through the application service.
+	appSvc, err := sandboxes.New(ctx, s.appConfig())
 	if err != nil {
-		return nil, err
+		return nil, bridgeError(err)
 	}
-	if err := db.Migrate(ctx, schema); err != nil {
-		return nil, err
-	}
-	if _, err := s.cmd().bind.Handle(ctx, bindController{}); err != nil {
-		return nil, err
-	}
+	s.app = appSvc
+	s.appOnce.Do(func() {})
+	s.backend = appSvc.Backend()
+	s.denied = appSvc.Denied()
+	s.deniedHash = appSvc.DeniedHash()
+	s.site = appSvc.PreviewSite()
 	return s, nil
 }
 
@@ -247,86 +292,428 @@ func newService(db *cask.DB, c Config) (*Service, error) {
 	if db == nil || c.Provider == nil {
 		return nil, isle.ErrInvalid
 	}
-	c.Limits.fill()
-	if c.Parallel < 1 {
-		c.Parallel = 8
-	}
-	if c.WarmFor <= 0 {
-		c.WarmFor = 30 * time.Minute
-	}
-	if c.ProbeImage == "" {
-		c.ProbeImage = DefaultProbeImage
-	}
-	s := &Service{db: db, c: c}
-	s.queue.ids = make(chan string, 1024)
-	if c.PreviewURL != "" {
-		site, err := parsePreviewURL(c.PreviewURL)
-		if err != nil {
-			return nil, err
-		}
-		ports, ok := c.Provider.(isle.Porter)
-		if !ok {
-			return nil, isle.ErrUnsupported
-		}
-		s.site, s.ports = &site, ports
-	}
-	s.denied = append(isle.Internal(), c.Hosts...)
-	names := make([]string, len(s.denied))
-	for i, p := range s.denied {
-		if !p.IsValid() {
-			return nil, isle.ErrInvalid
-		}
-		names[i] = p.Masked().String()
-	}
-	slices.Sort(names)
-	s.deniedHash = digest(slices.Compact(names)...)
-	if err := s.identify(); err != nil {
-		return nil, err
-	}
-	audit, err := newAudit(db)
+	auditor, err := persistence.NewAuditor(db)
 	if err != nil {
 		return nil, err
 	}
-	s.audit = audit
+	s := &Service{db: db, c: c, audit: auditor.Recorder()}
+	appSvc, err := sandboxes.NewUnbound(s.appConfigWithAuditor(auditor))
+	if err != nil {
+		return nil, bridgeError(err)
+	}
+	s.app = appSvc
+	s.appOnce.Do(func() {})
+	s.backend = appSvc.Backend()
+	s.denied = appSvc.Denied()
+	s.deniedHash = appSvc.DeniedHash()
+	s.site = appSvc.PreviewSite()
 	return s, nil
 }
 
-func newAudit(db *cask.DB) (*wake.Recorder, error) {
-	store, err := wake.NewSQL(db, wake.SQLConfig{})
+func (s *Service) appConfig() sandboxes.Config {
+	var auditor sandboxes.Auditor
+	if s.db != nil {
+		if a, err := persistence.NewAuditor(s.db); err == nil {
+			s.audit = a.Recorder()
+			auditor = a
+		}
+	}
+	return s.appConfigWithAuditor(auditor)
+}
+
+func (s *Service) appConfigWithAuditor(auditor sandboxes.Auditor) sandboxes.Config {
+	var store sandboxes.Store
+	if s.db != nil {
+		store = persistence.NewStore(s.db)
+	}
+	var prov sandboxes.Provider
+	if s.c.Provider != nil {
+		prov = adapterprovider.New(s.c.Provider)
+	}
+	var sess sandboxes.Sessions
+	if s.c.Crew != nil {
+		sess = adaptercrew.New(s.c.Crew)
+	}
+	return sandboxes.Config{
+		BackendID:       s.c.BackendID,
+		Identity:        identityBridge{get: func() Identity { return s.c.Identity }},
+		Provider:        prov,
+		Store:           store,
+		Auditor:         auditor,
+		Sessions:        sess,
+		Hosts:           s.c.Hosts,
+		NoPublicAddress: s.c.NoPublicAddress,
+		Local:           s.c.Local,
+		ProbeImage:      s.c.ProbeImage,
+		PreviewURL:      s.c.PreviewURL,
+		Credentials:     s.c.Credentials,
+		WarmFor:         s.c.WarmFor,
+		Limits:          s.c.Limits,
+		Disk:            s.c.Disk,
+		ReadStorage:     s.c.ReadStorage,
+		Parallel:        s.c.Parallel,
+		Layers:          s.c.Layers,
+		Observer:        s.c.Observer,
+		VersionCache:    &s.version,
+		OnDispatchState: func(open bool) {
+			s.queue.Lock()
+			s.queue.open = open
+			s.queue.Unlock()
+		},
+	}
+}
+
+// svc returns the application Service, lazily building a bare instance when
+// Service was constructed as a struct literal in unit tests. Configuration is
+// captured at construction and is never rewritten by concurrent requests.
+func (s *Service) svc() *sandboxes.Service {
+	s.appOnce.Do(func() {
+		if s.app == nil {
+			s.app = sandboxes.NewBare(s.appConfig(), s.denied, s.site)
+		}
+	})
+	return s.app
+}
+
+// HTTP ports.
+
+// Handler serves the tenant API.
+func (s *Service) Handler() http.Handler { return porthttp.Handler(s.svc()) }
+
+// PreviewHandler serves browser previews beneath Config.PreviewURL.
+func (s *Service) PreviewHandler() http.Handler { return porthttp.PreviewHandler(s.svc()) }
+
+// Tenant queries (pure CQS reads — no writ.Query).
+
+func (s *Service) Offers(ctx context.Context, token string) ([]Offer, error) {
+	out, err := s.svc().Queries().Offers(ctx, token)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Get(ctx context.Context, token, id string) (Lease, error) {
+	out, err := s.svc().Queries().Get(ctx, token, id)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Await(ctx context.Context, token, id string, wait time.Duration) (Lease, error) {
+	out, err := s.svc().Queries().Await(ctx, token, id, wait)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Stats(ctx context.Context, token, id string) (Stats, error) {
+	st, err := s.svc().Queries().Stats(ctx, token, id)
+	return Stats{
+		At: st.At, CPU: st.CPU, CPULimit: st.CPULimit, Memory: st.Memory,
+		MemoryLimit: st.MemoryLimit, PIDs: st.PIDs, ReadBytes: st.ReadBytes, WriteBytes: st.WriteBytes,
+	}, bridgeError(err)
+}
+
+func (s *Service) List(ctx context.Context, token string) ([]Lease, error) {
+	out, err := s.svc().Queries().List(ctx, token)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Command(ctx context.Context, token, lease, id string, wait time.Duration) (Command, error) {
+	out, err := s.svc().Queries().Command(ctx, token, lease, id, wait)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Commands(ctx context.Context, token, lease string) ([]Command, error) {
+	out, err := s.svc().Queries().Commands(ctx, token, lease)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Output(ctx context.Context, token, lease, id string, cursor int64, wait time.Duration) (Output, error) {
+	out, err := s.svc().Queries().Output(ctx, token, lease, id, cursor, wait)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Download(ctx context.Context, token, lease, path string) (io.ReadCloser, error) {
+	rc, err := s.svc().Queries().Download(ctx, token, lease, path)
+	return rc, bridgeError(err)
+}
+
+func (s *Service) Files(ctx context.Context, token, lease, dir string) ([]File, error) {
+	out, err := s.svc().Queries().Files(ctx, token, lease, dir)
+	return out, bridgeError(err)
+}
+
+func (s *Service) RealPath(ctx context.Context, token, lease, path string) (string, error) {
+	out, err := s.svc().Queries().RealPath(ctx, token, lease, path)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Previews(ctx context.Context, token, lease string) ([]Preview, error) {
+	out, err := s.svc().Queries().Previews(ctx, token, lease)
+	return out, bridgeError(err)
+}
+
+// Tenant write commands.
+
+func (s *Service) Apply(ctx context.Context, token, key string, o Order) (Lease, error) {
+	out, err := s.svc().Apply(ctx, token, key, o)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Extend(ctx context.Context, token, id string, ttl time.Duration) (Lease, error) {
+	out, err := s.svc().Extend(ctx, token, id, ttl)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Stop(ctx context.Context, token, id string) error {
+	return bridgeError(s.svc().Stop(ctx, token, id))
+}
+
+func (s *Service) Start(ctx context.Context, token, lease, key string, r Run) (Command, error) {
+	out, err := s.svc().Start(ctx, token, lease, key, r)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Cancel(ctx context.Context, token, lease, id string) (Command, error) {
+	out, err := s.svc().Cancel(ctx, token, lease, id)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Upload(ctx context.Context, token, lease, path string, r io.Reader) error {
+	return bridgeError(s.svc().Upload(ctx, token, lease, path, r))
+}
+
+func (s *Service) Remove(ctx context.Context, token, lease, path string) error {
+	return bridgeError(s.svc().Remove(ctx, token, lease, path))
+}
+
+func (s *Service) Preview(ctx context.Context, token, lease string, port int, ttl time.Duration) (Preview, error) {
+	out, err := s.svc().Preview(ctx, token, lease, port, ttl)
+	return out, bridgeError(err)
+}
+
+func (s *Service) ClosePreview(ctx context.Context, token, lease, id string) error {
+	return bridgeError(s.svc().ClosePreview(ctx, token, lease, id))
+}
+
+// Sessions (Crew).
+
+func (s *Service) Attach(ctx context.Context, id string, open crew.Open) (crew.Opened, error) {
+	out, err := s.svc().Attach(ctx, id, open)
 	if err != nil {
-		return nil, err
+		return crew.Opened{}, bridgeError(err)
 	}
-	return wake.New(store, wake.Options{Chain: true})
+	opened, _ := out.Payload.(crew.Opened)
+	return opened, nil
 }
 
-// digest hashes parts so that no two lists of parts share a digest.
-func digest(parts ...string) string {
-	h := sha256.New()
-	for _, p := range parts {
-		sum := sha256.Sum256([]byte(p))
-		h.Write(sum[:])
-	}
-	return hex.EncodeToString(h.Sum(nil))
+func (s *Service) Record(ctx context.Context, session crew.Session, ref string) error {
+	return bridgeError(s.svc().Record(ctx, sandbox.Session{Executor: session.Executor, Generation: session.Generation}, ref))
 }
 
-// record adds an operator's or atoll's own change to the audit trail, in the
-// transaction of ctx.
-func (s *Service) record(ctx context.Context, operator, action, kind, id string, attrs map[string]any) error {
-	actor := wake.UserActor(operator)
-	if operator == "" {
-		actor = wake.SystemActor("atoll")
-	}
-	_, err := s.audit.Record(ctx, wake.Event{Actor: actor, Action: action, Resource: wake.Resource{Type: kind, ID: id}, Outcome: wake.Success, Attrs: attrs})
-	return err
+// Background jobs & reconciler.
+
+func (s *Service) Job(interval time.Duration) tick.Job {
+	return tick.Job{Name: "atoll.reconcile", Schedule: tick.Every(interval), Run: s.Sweep}
 }
 
-func (s *Service) identify() error {
-	target := s.c.BackendID
-	if p, ok := s.c.Provider.(isle.Identifier); ok {
-		target = p.BackendID() + "|" + target
-	} else if strings.TrimSpace(target) == "" {
-		return isle.ErrInvalid
+func (s *Service) Sweep(ctx context.Context) error {
+	return bridgeError(s.svc().Sweep(ctx))
+}
+
+func (s *Service) WatchJob(interval time.Duration) tick.Job {
+	return tick.Job{Name: "atoll.commands", Schedule: tick.Every(interval), Run: s.WatchCommands}
+}
+
+func (s *Service) WatchCommands(ctx context.Context) error {
+	return bridgeError(s.svc().WatchCommands(ctx))
+}
+
+func (s *Service) Dispatch(ctx context.Context) error {
+	return bridgeError(s.svc().Dispatch(ctx))
+}
+
+func (s *Service) WarmJob() tick.Job {
+	return tick.Job{Name: "atoll.warm", Schedule: tick.Every(5 * time.Second), Run: s.Warm}
+}
+
+func (s *Service) Warm(ctx context.Context) error {
+	return bridgeError(s.svc().Warm(ctx))
+}
+
+func (s *Service) Cool(ctx context.Context) error {
+	return bridgeError(s.svc().Cool(ctx))
+}
+
+func (s *Service) DiskJob() tick.Job {
+	return tick.Job{Name: "atoll.disk", Schedule: tick.Every(max(s.c.Disk.Interval/5, time.Second)), Run: s.ReadDisk}
+}
+
+func (s *Service) ReadDisk(ctx context.Context) error {
+	return bridgeError(s.svc().ReadDisk(ctx))
+}
+
+func (s *Service) ReapJob() tick.Job {
+	return tick.Job{Name: "atoll.reap", Schedule: tick.Every(30 * time.Second), Run: s.Reap}
+}
+
+func (s *Service) Reap(ctx context.Context) error {
+	return bridgeError(s.svc().Reap(ctx))
+}
+
+// Operator & metrics methods.
+
+func (s *Service) Templates(ctx context.Context) ([]Template, error) {
+	out, err := s.svc().Queries().Templates(ctx)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Publish(ctx context.Context, operator string, t Definition) (int, error) {
+	out, err := s.svc().Publish(ctx, operator, t.toDomain())
+	return out, bridgeError(err)
+}
+
+func (s *Service) Rollback(ctx context.Context, operator, template string, version int) error {
+	return bridgeError(s.svc().Rollback(ctx, operator, template, version))
+}
+
+func (s *Service) Disable(ctx context.Context, operator, template string, disabled bool) error {
+	return bridgeError(s.svc().Disable(ctx, operator, template, disabled))
+}
+
+func (s *Service) Revoke(ctx context.Context, operator, template string, version int) (int, error) {
+	out, err := s.svc().Revoke(ctx, operator, template, version)
+	return out, bridgeError(err)
+}
+
+func (s *Service) SetQuota(ctx context.Context, operator, tenant string, q *Quota) error {
+	return bridgeError(s.svc().SetQuota(ctx, operator, tenant, q))
+}
+
+func (s *Service) Verify(ctx context.Context, operator string) (Verification, error) {
+	out, err := s.svc().Verify(ctx, operator)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Admits(ctx context.Context) error {
+	return bridgeError(s.svc().Queries().Admits(ctx))
+}
+
+func (s *Service) FreeDisk(ctx context.Context) (int64, bool, error) {
+	mib, ok, err := s.svc().Queries().FreeDisk(ctx)
+	return mib, ok, bridgeError(err)
+}
+
+func (s *Service) Counts(ctx context.Context) (Counts, error) {
+	out, err := s.svc().Queries().Counts(ctx)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Leases(ctx context.Context, f LeaseFilter) ([]ActiveLease, error) {
+	out, err := s.svc().Queries().Leases(ctx, f)
+	return out, bridgeError(err)
+}
+
+func (s *Service) StopLeases(ctx context.Context, operator string, f LeaseFilter) (int, error) {
+	out, err := s.svc().StopLeases(ctx, operator, f)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Review(ctx context.Context) ([]Unresolved, error) {
+	out, err := s.svc().Queries().Review(ctx)
+	return out, bridgeError(err)
+}
+
+func (s *Service) ResolveAbsent(ctx context.Context, id string, checks int, operator, evidence string) error {
+	return bridgeError(s.svc().ResolveAbsent(ctx, id, checks, operator, evidence))
+}
+
+func (s *Service) Callers(ctx context.Context, app string) ([]string, error) {
+	out, err := s.svc().Queries().Callers(ctx, app)
+	return out, bridgeError(err)
+}
+
+func (s *Service) Holdings(ctx context.Context, app, id string) (Holdings, error) {
+	out, err := s.svc().Queries().Holdings(ctx, app, id)
+	return out, bridgeError(err)
+}
+
+func (s *Service) CallerDeleted(ctx context.Context, app, id string, at time.Time) error {
+	return bridgeError(s.svc().CallerDeleted(ctx, app, id, at))
+}
+
+func (s *Service) AppDeleted(ctx context.Context, app string, at time.Time) error {
+	return bridgeError(s.svc().AppDeleted(ctx, app, at))
+}
+
+// compatError preserves both the public isle/authz sentinel error and the
+// underlying sandbox domain error (including any *sandbox.Refusal).
+type compatError struct {
+	primary error
+	cause   error
+	text    string
+}
+
+func (e *compatError) Error() string {
+	if e.text != "" {
+		return e.primary.Error() + ": " + e.text
 	}
-	s.backend = target
-	return nil
+	return e.primary.Error()
+}
+
+func (e *compatError) Unwrap() []error { return []error{e.primary, e.cause} }
+
+// bridgeError ensures exported calls returning domain errors also match
+// historic public sentinels (isle.Err*, authz.Err*) with errors.Is while
+// preserving refusal text and prefix formatting.
+func bridgeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text, _ := sandbox.RefusalText(err)
+	wrap := func(target error) error {
+		if errors.Is(err, target) {
+			return err
+		}
+		return &compatError{primary: target, cause: err, text: text}
+	}
+	switch {
+	case errors.Is(err, sandbox.ErrInvalid):
+		return wrap(isle.ErrInvalid)
+	case errors.Is(err, sandbox.ErrMissing):
+		return wrap(isle.ErrMissing)
+	case errors.Is(err, sandbox.ErrUnsupported):
+		return wrap(isle.ErrUnsupported)
+	case errors.Is(err, sandbox.ErrUnknown):
+		return wrap(isle.ErrUnknown)
+	case errors.Is(err, sandbox.ErrDenied):
+		return wrap(authz.ErrDenied)
+	case errors.Is(err, sandbox.ErrRateLimited):
+		return wrap(authz.ErrRateLimited)
+	case errors.Is(err, sandbox.ErrUnavailable):
+		return wrap(authz.ErrUnavailable)
+	default:
+		return err
+	}
+}
+
+// normalizeInputError maps historic authz/isle sentinel errors into sandbox
+// domain errors while keeping the original error in the unwrap chain.
+func normalizeInputError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, authz.ErrDenied) && !errors.Is(err, sandbox.ErrDenied):
+		return fmt.Errorf("%w: %w", sandbox.ErrDenied, err)
+	case errors.Is(err, authz.ErrRateLimited) && !errors.Is(err, sandbox.ErrRateLimited):
+		return fmt.Errorf("%w: %w", sandbox.ErrRateLimited, err)
+	case errors.Is(err, authz.ErrUnavailable) && !errors.Is(err, sandbox.ErrUnavailable):
+		return fmt.Errorf("%w: %w", sandbox.ErrUnavailable, err)
+	case errors.Is(err, isle.ErrInvalid) && !errors.Is(err, sandbox.ErrInvalid):
+		return fmt.Errorf("%w: %w", sandbox.ErrInvalid, err)
+	case errors.Is(err, isle.ErrMissing) && !errors.Is(err, sandbox.ErrMissing):
+		return fmt.Errorf("%w: %w", sandbox.ErrMissing, err)
+	case errors.Is(err, isle.ErrUnsupported) && !errors.Is(err, sandbox.ErrUnsupported):
+		return fmt.Errorf("%w: %w", sandbox.ErrUnsupported, err)
+	case errors.Is(err, isle.ErrUnknown) && !errors.Is(err, sandbox.ErrUnknown):
+		return fmt.Errorf("%w: %w", sandbox.ErrUnknown, err)
+	default:
+		return err
+	}
 }

@@ -15,14 +15,15 @@ import (
 	"testing"
 	"time"
 
+	porthttp "github.com/luminyra/atoll/internal/port/http"
 	"github.com/luminyra/isle"
 )
 
 // TestPreview goes the way of a browser: the link, the cookie, the pages, a
 // WebSocket, and the end of it.
 func TestPreview(t *testing.T) {
-	defer func(d time.Duration) { recheck = d }(recheck)
-	recheck = 50 * time.Millisecond
+	defer func(d time.Duration) { porthttp.Recheck = d }(porthttp.Recheck)
+	porthttp.Recheck = 50 * time.Millisecond
 	ctx := t.Context()
 	program := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") != "" {
@@ -185,8 +186,8 @@ func TestPreview(t *testing.T) {
 // TestPreviewOfDeletedCaller has Ward delete somebody whose previews are open:
 // neither the link, nor its cookie, nor a connection leads anywhere after it.
 func TestPreviewOfDeletedCaller(t *testing.T) {
-	defer func(d time.Duration) { recheck = d }(recheck)
-	recheck = 50 * time.Millisecond
+	defer func(d time.Duration) { porthttp.Recheck = d }(porthttp.Recheck)
+	porthttp.Recheck = 50 * time.Millisecond
 	ctx := t.Context()
 	program := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") != "" {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luminyra/atoll/internal/domain/sandbox"
 	"github.com/luminyra/isle"
 )
 
@@ -123,7 +124,7 @@ func TestPreviewHosts(t *testing.T) {
 	if got := get("https://" + someLease + ".preview.example/"); got != 404 {
 		t.Errorf("without previews: %d", got)
 	}
-	s.site = &previewSite{"https", "preview.example"}
+	s = &Service{site: &sandbox.PreviewSite{Scheme: "https", Host: "preview.example"}}
 	for target, want := range map[string]int{
 		"https://preview.example/": 404, "https://x.preview.example/": 404, "https://" + someLease + ".other.example/": 404, "https://a." + someLease + ".preview.example/": 404,
 		"https://" + someLease + ".preview.example/": 401, "https://" + someLease + ".preview.example/.atoll/open": 401, "https://" + someLease + ".preview.example/.atoll/x": 404,

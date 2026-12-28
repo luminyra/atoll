@@ -308,6 +308,11 @@ func (f *fake) Cancel(_ context.Context, id, command string) error {
 	return err
 }
 
+// UploadAtomic models a backend that publishes by replacing one entry under the lock.
+func (f *fake) UploadAtomic(ctx context.Context, id, path string, r io.Reader) error {
+	return f.Upload(ctx, id, path, r)
+}
+
 func (f *fake) Upload(_ context.Context, id, path string, r io.Reader) error {
 	b, err := io.ReadAll(r)
 	if err != nil {

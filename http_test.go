@@ -57,7 +57,7 @@ func answer(s *Service, r *http.Request) *httptest.ResponseRecorder {
 // database, which this service does not have.
 func TestEveryEndpointAuthenticates(t *testing.T) {
 	s := &Service{c: Config{Identity: cast()}}
-	s.c.Limits.fill()
+	s.c.Limits.Fill()
 	if len(s.endpoints()) != 20 {
 		t.Errorf("%d endpoints", len(s.endpoints()))
 	}
@@ -77,7 +77,7 @@ func TestEveryEndpointAuthenticates(t *testing.T) {
 
 func TestMalformedRequests(t *testing.T) {
 	s := &Service{c: Config{Identity: cast()}}
-	s.c.Limits.fill()
+	s.c.Limits.Fill()
 	for pattern := range s.endpoints() {
 		if !strings.Contains(pattern, "{id}") {
 			continue

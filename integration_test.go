@@ -296,11 +296,14 @@ func TestAdmission(t *testing.T) {
 	refused("processes or memory are not limited", "unverified")
 	attestAll(t, s, "1", true, true, true, false)
 	refused("a sandbox can fill the machine's disk", "unverified")
-	s.c.Disk.Separate = true
+	cfg := s.c
+	cfg.Disk.Separate = true
+	s = open(t, s.db, cfg)
 	if err := s.Admits(ctx); err != nil {
 		t.Errorf("a partition of its own: %v", err)
 	}
-	s.c.Disk.Separate = false
+	cfg.Disk.Separate = false
+	s = open(t, s.db, cfg)
 	attest(t, s, "0", true, true)
 	refused("another version was verified", "unverified")
 	attest(t, s, "1", true, true)
@@ -759,7 +762,7 @@ func TestLostStart(t *testing.T) {
 
 	// atoll dies while the provider is asked, before and after it acted.
 	for _, key := range []string{"before", "after"} {
-		if _, err := s.cmd().reserve.Handle(ctx, reserveCommand{Lease: l.ID, Key: key, Hash: digest(l.ID, key, `{"command":"make","timeout_seconds":60}`), Timeout: time.Minute}); err != nil {
+		if _, _, err := s.reserveCommand(ctx, l.ID, key, digest(l.ID, key, `{"command":"make","timeout_seconds":60}`), time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		c, err := s.Start(ctx, "alice", l.ID, key, Run{Command: "make", TimeoutSeconds: 60})
@@ -859,8 +862,8 @@ func TestRecovery(t *testing.T) {
 	if _, err = s.Apply(ctx, "bob", "q", Order{Template: "build"}); err != nil {
 		t.Fatal(err)
 	}
-	// Every use case and transition ran through Config.Layers.
-	for _, op := range []string{"controller.Bind", "templates.Publish", "leases.Apply", "leases.Get", "leases.Stop", "leases.Reconcile", "leases.Expire",
+	// Every write use case and transition ran through Config.Layers.
+	for _, op := range []string{"controller.Bind", "templates.Publish", "leases.Apply", "leases.Stop", "leases.Reconcile", "leases.Expire",
 		"leases.Claim", "leases.Observe", "leases.Release", "sessions.Attach", "sessions.Record"} {
 		if !seen.has(op) {
 			t.Errorf("%s did not run through the layers", op)
@@ -1133,6 +1136,11 @@ func TestFileLimit(t *testing.T) {
 	if a, b, c := put("1234", 4), put("12345", 5), put("12345", -1); a != 204 || b != 400 || c != 400 {
 		t.Error(a, b, c)
 	}
+	p.change(func() {
+		if string(p.sandboxes["s1"].files["/a"]) != "1234" {
+			t.Error("oversized uploads changed the existing file")
+		}
+	})
 	p.change(func() { p.sandboxes["s1"].files["/big"] = []byte("12345") })
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
@@ -1497,3 +1505,41 @@ func TestLeaseJSON(t *testing.T) {
 var queryAll = wake.Query{Limit: 50}
 
 type event = wake.Event
+
+// A create refusal accompanied by an unconfirmed rollback still occupies its
+// quota slot. After restart the controller finds, then deletes the instance.
+func TestAmbiguousCreateRetainsQuotaUntilGone(t *testing.T) {
+	p := newFake()
+	ctx := t.Context()
+	s := ready(t, p, Config{Limits: Limits{Leases: 1}})
+	l, err := s.Apply(ctx, "alice", "uncertain", Order{Template: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.createErr = errors.Join(isle.ErrUnsupported, isle.ErrUnknown)
+	if err = s.Sweep(ctx); !errors.Is(err, isle.ErrUnknown) {
+		t.Fatalf("expected uncertain outcome, got %v", err)
+	}
+	state(t, s, "alice", l.ID, "starting")
+	if _, err = s.Apply(ctx, "alice", "next", Order{Template: "build"}); !errors.Is(err, ErrQuota) {
+		t.Fatalf("unconfirmed resources released quota: %v", err)
+	}
+	// Model the surviving instance becoming visible only after the lost reply.
+	p.createErr = nil
+	_, err = p.Create(ctx, isle.Spec{Request: l.ID, Template: "build", Expires: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, s.db, s.c)
+	sweep(t, s)
+	if err = s.Stop(ctx, "alice", l.ID); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s)
+	if _, err = p.FindByRequest(ctx, l.ID); !errors.Is(err, isle.ErrMissing) {
+		t.Fatal(err)
+	}
+	if _, err = s.Apply(ctx, "alice", "next", Order{Template: "build"}); err != nil {
+		t.Fatalf("quota was not released after deletion: %v", err)
+	}
+}

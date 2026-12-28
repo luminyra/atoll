@@ -4,6 +4,8 @@
 package app
 
 import (
+	"context"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,12 +15,15 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/luminyra/atoll"
+	"github.com/luminyra/atoll/internal/adapter/provider/cubesandbox"
+	"github.com/luminyra/atoll/internal/adapter/provider/dockernative"
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/toml"
 	"github.com/luminyra/conf"
@@ -56,16 +61,16 @@ type Config struct {
 	// BackendID distinguishes clusters or accounts that share the same
 	// provider endpoint.
 	BackendID string `toml:"backend_id" env:"BACKEND_ID" required:"true" usage:"ID of the provider cluster or account"`
-	// Provider makes the sandboxes: docker, on the Docker Engine of this
-	// machine, or opensandbox, through an OpenSandbox server.
-	Provider string `toml:"provider" env:"PROVIDER" required:"true" usage:"sandbox provider: docker, or opensandbox for a server of it"`
-	Docker   Docker `toml:"docker" env:"DOCKER"`
+	// Provider selects the sandbox runtime. Existing deployments keep their configured provider.
+	Provider string     `toml:"provider" env:"PROVIDER" required:"true" usage:"sandbox provider: docker (OpenSandbox components), docker-native (offline Docker Engine), opensandbox (server), or cubesandbox (offline microVM)"`
+	Cube     CubeConfig `toml:"cube" env:"CUBE"`
+	Docker   Docker     `toml:"docker" env:"DOCKER"`
 	// ProviderKey is the provider's API key or token.
 	ProviderKey string `toml:"provider_key" env:"PROVIDER_KEY" secret:"true" usage:"provider API key"`
-	// Origin is the OpenSandbox server's origin, on loopback. The server's
+	// Origin locates CubeAPI or the OpenSandbox server. The OpenSandbox server's
 	// proxy into the sandboxes checks no key: whoever reaches the server and
 	// knows a sandbox's ID runs commands in it as root.
-	Origin string `toml:"origin" env:"ORIGIN" usage:"OpenSandbox origin; one that is not loopback needs allow_remote_origin"`
+	Origin string `toml:"origin" env:"ORIGIN" usage:"CubeAPI or OpenSandbox origin; remote connections require HTTPS, and OpenSandbox also requires allow_remote_origin"`
 	// AllowRemoteOrigin confirms that the only way to an Origin elsewhere is
 	// a proxy that checks the OPEN-SANDBOX-API-KEY header or client
 	// certificates.
@@ -73,14 +78,13 @@ type Config struct {
 	// Isolation is how the OpenSandbox server isolates its sandboxes, which
 	// it does not report: container or kata. gVisor is not possible, since
 	// OpenSandbox cannot restrict the network of its sandboxes.
-	Isolation string `toml:"isolation" env:"ISOLATION" default:"container" usage:"how the server isolates sandboxes: container or kata"`
+	Isolation string `toml:"isolation" env:"ISOLATION" default:"container" usage:"container or kata for OpenSandbox, microvm for CubeSandbox"`
 	// Users says whose code the sandboxes run. Only internal is supported:
 	// people, and agents, that the operator trusts. It has no default, so
 	// that whoever deploys atoll reads this.
 	Users string `toml:"users" env:"USERS" usage:"whose code runs: internal, the only supported value; required to serve"`
-	// ProbeImage runs atoll's own sandboxes: Alpine 3.23. Name another by
-	// its digest too.
-	ProbeImage string   `toml:"probe_image" env:"PROBE_IMAGE" default:"alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2" usage:"image of atoll's own test sandboxes, an Alpine"`
+	// ProbeImage selects an operator-controlled, digest-pinned probe template.
+	ProbeImage string   `toml:"probe_image" env:"PROBE_IMAGE" default:"alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2" usage:"pinned probe image; Cube requires an envd template with Python 3"`
 	Auth       Auth     `toml:"auth" env:"AUTH"`
 	Network    Network  `toml:"network" env:"NETWORK"`
 	Leases     Leases   `toml:"leases" env:"LEASES"`
@@ -235,10 +239,10 @@ func whsec(list []string) error {
 	return nil
 }
 
-// Docker is how the provider docker makes sandboxes.
+// Docker configures the local Docker Engine backends.
 type Docker struct {
 	// Socket is the Docker Engine's. Whoever may use it is root.
-	Socket string `toml:"socket" env:"SOCKET" default:"/var/run/docker.sock" usage:"socket of the Docker Engine, for the provider docker"`
+	Socket string `toml:"socket" env:"SOCKET" default:"/var/run/docker.sock" usage:"local Docker Engine socket for docker or docker-native"`
 	// AgentImage and SidecarImage are execd and egress of OpenSandbox, which
 	// run in and beside each sandbox. Name others by their digests.
 	AgentImage   string `toml:"agent_image" env:"AGENT_IMAGE" usage:"OpenSandbox's execd by its digest; default that of release-1.3.0"`
@@ -336,7 +340,7 @@ type Internal struct {
 // Ward's origin, without reporting secret values.
 func (c Config) Validate() error {
 	return veto.All(
-		veto.Field("provider", c.Provider, veto.OneOf("docker", "opensandbox")),
+		veto.Field("provider", c.Provider, veto.OneOf("docker", "docker-native", "opensandbox", "cubesandbox")),
 		veto.When(c.Provider == "opensandbox", veto.Field("origin", c.Origin, veto.Required, func(s string) error {
 			if s != "" && !c.localOrigin() && !c.AllowRemoteOrigin {
 				return veto.Fail("REMOTE_ORIGIN", "must be on loopback: OpenSandbox lets whoever reaches it into the sandboxes without a key; allow_remote_origin confirms a proxy that checks it")
@@ -365,14 +369,27 @@ func (c Config) Validate() error {
 			}
 			return nil
 		}),
-		veto.Field("isolation", c.Isolation, veto.OneOf("container", "kata")),
-		veto.When(c.Provider == "docker", veto.Field("isolation", c.Isolation, func(s string) error {
+		veto.When(c.Provider != "cubesandbox", veto.Field("isolation", c.Isolation, veto.OneOf("container", "kata"))),
+		c.validateCube(),
+		veto.When(c.localDocker(), veto.Field("isolation", c.Isolation, func(s string) error {
 			if s != "container" {
-				return veto.Fail("ISOLATION", "must be container: the provider docker makes no others")
+				return veto.Fail("ISOLATION", "must be container for a local Docker provider")
 			}
 			return nil
 		})),
-		veto.When(c.Provider == "docker", veto.Field("docker.pids", c.Docker.Pids, veto.Min(16))),
+		veto.When(c.localDocker(), veto.Field("docker.pids", c.Docker.Pids, veto.Min(16))),
+		veto.When(c.Provider == "docker-native", veto.Field("provider", c.Provider, func(string) error {
+			if !filepath.IsAbs(c.Docker.Socket) {
+				return veto.Fail("SOCKET", "docker.socket must be an absolute Unix socket path")
+			}
+			if c.Preview.URL != "" {
+				return veto.Fail("PREVIEW", "docker-native does not publish ports; omit preview.url")
+			}
+			if c.Docker.AgentImage != "" || c.Docker.SidecarImage != "" {
+				return veto.Fail("IMAGE", "docker-native does not use agent_image or sidecar_image")
+			}
+			return nil
+		})),
 		veto.When(c.Provider == "docker", veto.Field("docker", c.Docker, func(d Docker) error {
 			for _, image := range []string{d.AgentImage, d.SidecarImage} {
 				if image != "" && !strings.Contains(image, "@sha256:") {
@@ -444,9 +461,14 @@ func loopback(host string) bool {
 	return host == "localhost" || err == nil && a.Unmap().IsLoopback()
 }
 
+func (c Config) localDocker() bool { return c.Provider == "docker" || c.Provider == "docker-native" }
+
 // localOrigin reports whether the sandboxes run on this machine.
 func (c Config) localOrigin() bool {
-	if c.Provider == "docker" {
+	if c.Provider == "cubesandbox" {
+		return false
+	} // A loopback controller may schedule a microVM on a different worker.
+	if c.localDocker() {
 		return true
 	}
 	u, err := url.Parse(c.Origin)
@@ -455,6 +477,14 @@ func (c Config) localOrigin() bool {
 
 // provider returns the configured sandbox provider.
 func (c Config) provider() (atoll.Provider, error) {
+	if c.Provider == "cubesandbox" {
+		return cubesandbox.New(c.cubeConfig())
+	}
+	if c.Provider == "docker-native" {
+		// Independent installations can share a daemon. Scope discovery and reaping to this backend.
+		owner := fmt.Sprintf("atoll-%x", sha256.Sum256([]byte(c.BackendID)))
+		return dockernative.New(dockernative.Config{Socket: c.Docker.Socket, Owner: owner, Pids: c.Docker.Pids, OutputBytes: int64(c.Commands.OutputMiB) << 20})
+	}
 	if c.Provider == "docker" {
 		return docker.New(docker.Config{Socket: c.Docker.Socket, Owner: "atoll", AgentImage: c.Docker.AgentImage, SidecarImage: c.Docker.SidecarImage, Pids: c.Docker.Pids})
 	}
@@ -515,7 +545,12 @@ func (c Config) controller() (atoll.Config, error) {
 		return atoll.Config{}, err
 	}
 	credentials, err := c.credentials()
+	var readStorage func(context.Context) (int64, int64, error)
+	if c.Provider == "cubesandbox" {
+		readStorage = cubeStorage(c.Cube.StoragePaths)
+	}
 	return atoll.Config{
+		ReadStorage: readStorage,
 		Credentials: credentials,
 		BackendID:   c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, Parallel: c.Leases.Parallel, WarmFor: c.Leases.WarmFor,
 		Limits: atoll.Limits{

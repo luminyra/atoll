@@ -6,6 +6,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Uploads on all four sandbox providers atomically replace a regular file after a complete transfer. An oversized or interrupted upload leaves the destination unchanged.
+
+### Fixed
+
+- Unconfirmed allocation rollback keeps the lease and its quota reserved until the provider confirms removal.
+- All four backends accept dotted Atoll template names. Request IDs keep their existing syntax.
+- Cube isolation verification requires positive checks of the mapped listeners. Run `atoll verify` again after upgrading.
+- Cube creation sends the requested vCPU and RAM. Creation intent is durably published before submission, with recovery diagnostics for damaged legacy records.
+
 ## [0.12.0] - 2026-12-28
 
 Released as `v0.12.0`.

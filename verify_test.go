@@ -1,6 +1,7 @@
 package atoll
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -243,5 +244,52 @@ func TestResolver(t *testing.T) {
 	}
 	if out, err := exec.Command("sh", "-c", resolver("/no-such-directory/a")).Output(); err != nil || string(out) != "/no-such-directory/a\n" {
 		t.Errorf("%q, %v", out, err)
+	}
+}
+
+type offlineFake struct{ *fake }
+
+func (f offlineFake) Capabilities(ctx context.Context) (isle.Capabilities, error) {
+	caps, err := f.fake.Capabilities(ctx)
+	caps.Network = "none"
+	return caps, err
+}
+
+func TestOfflineVerification(t *testing.T) {
+	for _, tc := range []struct {
+		name, ifaces, one, two, cpu string
+		network, peers, resources   bool
+	}{
+		{"private loopback", "lo", "net:[1]", "net:[2]", "100000 100000", true, true, true},
+		{"extra network", "eth0 lo", "net:[1]", "net:[2]", "100000 100000", false, false, true},
+		{"shared namespace", "lo", "net:[1]", "net:[1]", "100000 100000", true, false, true},
+		{"no namespace evidence", "lo", "", "net:[2]", "100000 100000", false, false, true},
+		{"no CPU limit", "lo", "net:[1]", "net:[2]", "max 100000", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := offlineFake{newFake()}
+			p.shell = func(id, line string) string {
+				if strings.Contains(line, "/sys/class/net") {
+					ns := tc.one
+					if id != "s1" {
+						ns = tc.two
+					}
+					return tc.ifaces + "\n" + ns
+				}
+				if strings.Contains(line, "cpu.max") {
+					return tc.cpu
+				}
+				return (network{pids: "64", memory: "134217728"}).shell(id, line)
+			}
+			s := &Service{c: Config{Provider: p}, denied: isle.Internal()}
+			groups := map[string]bool{}
+			err := s.probeNetwork(t.Context(), func(group, name string, passed bool, detail string) {
+				prev, seen := groups[group]
+				groups[group] = (!seen || prev) && passed
+			})
+			if err != nil || len(groups) != 3 || groups["network"] != tc.network || groups["peers"] != tc.peers || groups["resources"] != tc.resources || len(p.sandboxes) != 0 {
+				t.Errorf("checks %v, remaining %d, error %v", groups, len(p.sandboxes), err)
+			}
+		})
 	}
 }

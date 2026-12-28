@@ -66,7 +66,7 @@ func TestDispatch(t *testing.T) {
 	if err := <-over; err != nil {
 		t.Error(err)
 	}
-	if l, err = s.Apply(t.Context(), "alice", "after", Order{Template: "build"}); err != nil || s.dispatched(l.ID) != nil || len(s.queue.done) != 0 {
+	if l, err = s.Apply(t.Context(), "alice", "after", Order{Template: "build"}); err != nil || s.dispatched(l.ID) != nil || s.pendingDispatches() != 0 {
 		t.Errorf("after it stopped: %+v, %v", l, err)
 	}
 	sweep(t, s)

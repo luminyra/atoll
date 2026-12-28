@@ -11,6 +11,12 @@ users = "internal"
 # which serves TLS, or behind_tls_proxy = true if only a TLS proxy reaches it.
 addr = "127.0.0.1:9148"
 backend_id = "sandboxes-1" # a name of this machine; do not change it
+# Keep "docker" for local Docker with the OpenSandbox command agent and
+# network sidecar. Select "docker-native" for a single offline container on
+# the same socket and publish template-offline.toml. "opensandbox" connects
+# to an OpenSandbox server and needs origin and provider_key (opensandbox.md).
+# For Tencent Cloud CubeSandbox microVMs see cubesandbox.toml and cubesandbox.md.
+# Drain the current backend before switching and run atoll verify afterwards.
 provider = "docker"
 # atoll's own test sandboxes: Alpine 3.23, by its digest.
 probe_image = "alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
@@ -75,7 +81,8 @@ max_mib = 512
 [disk]
 # Set this once Docker's data has a partition of its own. Without it atoll hands
 # out no sandboxes: Docker limits neither volumes nor logs, so that one sandbox
-# can fill the disk.
+# can fill the disk. docker-native also requires a separate partition
+# because it does not implement the per-template disk_mib quota.
 # separate_partition = true
 interval = "5m"
 min_free_mib = 10240 # less admits no new sandboxes

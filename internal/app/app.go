@@ -82,7 +82,7 @@ func Run(ctx context.Context, args []string, o Options) (err error) {
 	slog.SetDefault(logger)
 	logger.Info("atoll starting", slog.String("version", o.Version), slog.Any("config", Program(o.Lookup, out).Redact(cfg)))
 
-	if cfg.Isolation == "container" {
+	if cfg.Provider != "cubesandbox" && cfg.Isolation == "container" {
 		logger.Warn("sandboxes share the kernel of their machine: run only code and agents of people you trust, on a machine with nothing else on it")
 	}
 

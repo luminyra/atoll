@@ -58,6 +58,38 @@ func TestLoadKeepsTheEnvironmentNamesAndDefaults(t *testing.T) {
 	}
 }
 
+func TestNativeDockerFromTOML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "atoll.toml")
+	if err := os.WriteFile(path, []byte(`provider = "docker-native"
+backend_id = "sandbox-east"
+[docker]
+socket = "/tmp/atoll-test.sock"
+pids = 48
+[database]
+url = "postgres://db/atoll"
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load([]string{"-config", path}, env(nil), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cfg.provider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := p.Capabilities(t.Context())
+	if err != nil || c.Network != "none" || !c.Background || !c.Files || c.Credentials || c.Ports || !cfg.localOrigin() {
+		t.Fatalf("capabilities %+v, %v", c, err)
+	}
+	id := p.(interface{ BackendID() string }).BackendID()
+	cfg.BackendID = "sandbox-west"
+	other, err := cfg.provider()
+	if err != nil || other.(interface{ BackendID() string }).BackendID() == id || !strings.Contains(id, "/tmp/atoll-test.sock") {
+		t.Fatalf("installation identity %q, %v", id, err)
+	}
+}
+
 func TestCredentials(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
@@ -183,6 +215,14 @@ func TestLoadRejectsUnsafeSettings(t *testing.T) {
 		{"a remote origin in the clear", map[string]string{"ORIGIN": "http://10.0.0.5", "ALLOW_REMOTE_ORIGIN": "true"}, "must be https"},
 		{"one that looks local", map[string]string{"ORIGIN": "http://127.0.0.1.example.com:8080", "ALLOW_REMOTE_ORIGIN": "true"}, "must be https"},
 		{"without a server", map[string]string{"PROVIDER": "docker", "ORIGIN": "", "PROVIDER_KEY": ""}, ""},
+		{"offline Docker", map[string]string{"PROVIDER": "docker-native", "ORIGIN": "", "PROVIDER_KEY": ""}, ""},
+		{"offline Docker previews", map[string]string{"PROVIDER": "docker-native", "PREVIEW_URL": "https://*.preview.example"}, "does not publish ports"},
+		{"offline Docker socket", map[string]string{"PROVIDER": "docker-native", "DOCKER_SOCKET": "tcp://localhost:2375"}, "absolute Unix socket"},
+		{"offline Docker agent", map[string]string{"PROVIDER": "docker-native", "DOCKER_AGENT_IMAGE": "agent"}, "does not use"},
+		{"offline Docker sidecar", map[string]string{"PROVIDER": "docker-native", "DOCKER_SIDECAR_IMAGE": "sidecar"}, "does not use"},
+		{"offline Docker credentials", map[string]string{"PROVIDER": "docker-native", "CREDENTIALS_FILE": "/unused"}, "need the provider docker"},
+		{"offline Docker isolation", map[string]string{"PROVIDER": "docker-native", "ISOLATION": "kata"}, "must be container"},
+		{"offline Docker processes", map[string]string{"PROVIDER": "docker-native", "DOCKER_PIDS": "0"}, "docker.pids"},
 		{"previews without a server", map[string]string{"PROVIDER": "docker", "ORIGIN": "", "PREVIEW_URL": "https://*.preview.example"}, ""},
 		{"virtual machines without a server", map[string]string{"PROVIDER": "docker", "ISOLATION": "kata"}, "must be container"},
 		{"a sidecar by its tag", map[string]string{"PROVIDER": "docker", "DOCKER_SIDECAR_IMAGE": "opensandbox/egress:latest"}, "by their digests"},

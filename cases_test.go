@@ -57,8 +57,8 @@ func TestAuthentication(t *testing.T) {
 		got = callerOf(ctx)
 		return Lease{}, nil
 	})
-	known := writ.NewQuery("test.Known", h, s.authenticate(false))
-	builder := writ.NewQuery("test.Builder", h, s.authenticate(true))
+	known := writ.NewCommand("test.Known", h, s.authenticate(false))
+	builder := writ.NewCommand("test.Builder", h, s.authenticate(true))
 	ctx := t.Context()
 	for token, want := range map[string]error{"alice": nil, "retired": nil, "stranger": ErrUnauthenticated, "offline": authz.ErrUnavailable} {
 		if _, err := known.Handle(ctx, getLease{Token: token}); !errors.Is(err, want) {
@@ -72,8 +72,8 @@ func TestAuthentication(t *testing.T) {
 		t.Errorf("a caller without the role: %v", err)
 	}
 	for token, tenant := range map[string]string{"alice": "app/org/org", "agent": "app/org/org", "dave": "app/user/dave", "mallory": "app2/org/org"} {
-		if _, err := builder.Handle(ctx, getLease{Token: token}); err != nil || got.tenant() != tenant {
-			t.Errorf("%s: tenant %s, %v", token, got.tenant(), err)
+		if _, err := builder.Handle(ctx, getLease{Token: token}); err != nil || got.Tenant() != tenant {
+			t.Errorf("%s: tenant %s, %v", token, got.Tenant(), err)
 		}
 	}
 	// Ward must speak of the caller the token names, organization included.
@@ -82,7 +82,7 @@ func TestAuthentication(t *testing.T) {
 		t.Errorf("Ward named somebody else: %v", err)
 	}
 	// An input without a token is a programming error, not an allowed call.
-	untokened := writ.NewQuery("test.Untokened", writ.Func[string, Lease](func(context.Context, string) (Lease, error) {
+	untokened := writ.NewCommand("test.Untokened", writ.Func[string, Lease](func(context.Context, string) (Lease, error) {
 		t.Fatal("handler ran")
 		return Lease{}, nil
 	}), s.authenticate(false))

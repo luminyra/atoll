@@ -52,12 +52,18 @@ func TestSamples(t *testing.T) {
 	if err := run(t.Context(), []string{"check", "-config", filled}, &out, none); err != nil || out.String() != "configuration ok\n" {
 		t.Errorf("%q, %v", out.String(), err)
 	}
-	b, err := os.ReadFile("../../deploy/template.toml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d, err := definition(b); err != nil || d.Validate() != nil {
-		t.Errorf("%+v, %v, %v", d, err, d.Validate())
+	for _, name := range []string{"template.toml", "template-offline.toml", "template-cube.toml"} {
+		b, err := os.ReadFile(filepath.Join("../../deploy", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := definition(b)
+		if err != nil || d.Validate() != nil {
+			t.Fatalf("%s: %+v, %v, %v", name, d, err, d.Validate())
+		}
+		if name != "template.toml" && (d.Public || d.Previews || len(d.Domains) != 0 || len(d.Credentials) != 0 || d.Warm != 0 || d.DiskMiB != 0) {
+			t.Fatalf("online feature in %s", name)
+		}
 	}
 	_, err = definition([]byte("name = \"a\"\nprivileged = true\n"))
 	if err == nil {

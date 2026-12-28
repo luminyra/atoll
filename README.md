@@ -2,17 +2,30 @@
 
 # Atoll
 
-Short-lived sandboxes for the people and agents of your [Ward](https://github.com/luminyra/ward) apps. A caller picks a template that an operator published, gets a sandbox of their own, runs commands and moves files in it, and atoll makes sure that it ends. Sandboxes run on Docker through [isle](https://github.com/luminyra/isle), with the agent and the network sidecar of [OpenSandbox](https://github.com/alibaba/OpenSandbox).
+Short-lived sandboxes for the people and agents of your [Ward](https://github.com/luminyra/ward) apps. A caller picks a template that an operator published, gets a sandbox of their own, runs commands and moves files in it, and atoll makes sure that it ends. The controller supports the [isle](https://github.com/luminyra/isle) provider contract. It can run an offline container directly on Docker, use [OpenSandbox](https://github.com/alibaba/OpenSandbox) components on the local Docker Engine, connect to an OpenSandbox server, or run an offline microVM on [Tencent Cloud CubeSandbox](https://github.com/TencentCloud/CubeSandbox).
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/atoll/cover.webp" alt="A red sailboat enters a turquoise lagoon through a gap in the reef." width="640"></p>
 
-> **For code of people you trust.** Sandboxes are containers and share the kernel of their machine. atoll does not support code of external users, and does not start until its configuration says `users = "internal"`. Run it on a Linux machine with nothing else on it, as [deploy/README.md](deploy/README.md) describes. The whole of it has not run on Linux yet: go through the checklist there before you go live.
+> **For code of people you trust.** Docker containers share the kernel of their machine. CubeSandbox uses guest kernels and has its own deployment checks. atoll does not support code of external users, and does not start until its configuration says `users = "internal"`. Run it on a Linux machine with nothing else on it, as [deploy/README.md](deploy/README.md) describes. The whole of it has not run on Linux yet: go through the checklist there before you go live.
+
+## Choose a backend
+
+Set the top-level `provider` in the Atoll TOML file. An existing `provider = "docker"` configuration keeps its current behavior.
+
+| `provider` | Runtime | Suitable workloads |
+|---|---|---|
+| `cubesandbox` | A microVM on a self-hosted Tencent Cloud CubeSandbox cluster. | Offline commands and files. See the [CubeSandbox guide](deploy/cubesandbox.md) for template binding and cluster verification. |
+| `docker-native` | One container on a local Docker Engine. No OpenSandbox installation or images. | Offline commands and file transfers. Includes resource stats. |
+| `docker` | Local Docker Engine with the OpenSandbox command agent and network sidecar. | Templates that need outbound policy, injected credentials, previews or warm sandboxes. |
+| `opensandbox` | An OpenSandbox server configured through `origin` and `provider_key`. | Installations that manage sandbox creation through the server. See the [server guide](deploy/opensandbox.md) for security restrictions. |
+
+The [offline template](deploy/template-offline.toml) uses a pinned Alpine image and a writable `/work`. Native mode has no outbound network, published ports, warm pool, credential injection or `disk_mib` quota. The [deployment guide](deploy/README.md#switching-providers) covers configuration, draining an existing backend and verifying the new one before admission.
 
 ## What it does
 
 - **Templates with versions.** Image, size, lifetime, network and who may use it. A new version serves new sandboxes; those that run keep theirs. Roll back, disable, or revoke a version with its sandboxes.
 - **Long commands.** They run in the background and outlive the caller and atoll itself. Read the output from any position, wait, or cancel a command with its children.
-- **Files.** Upload, download, list and remove, up to 512 MiB each.
+- **Files.** Upload, download, list and remove files, up to 512 MiB each. Uploads atomically replace the destination after a complete transfer, so an interrupted stream keeps the previous file.
 - **Previews.** A link opens a web page that a program in the sandbox serves, WebSockets included, for a browser and for a limited time. Templates allow them, and they are off by default.
 - **Fast starts.** A sandbox is made as soon as it is asked for. A template can also keep some running in advance, which are handed out in about 0.1 s: only as many as were asked for lately, and none while nobody uses it.
 - **Credentials that no sandbox sees.** A template can have a password or token added to some HTTPS requests once they left the sandbox, by host, method and path: enough to fetch a private repository and not to push to it.
@@ -141,13 +154,11 @@ Run `sh integration.sh -run TestUpgradeV010` for the migration regression tests 
 
 A provider can implement `isle.StatsProvider` to report workload usage. Atoll
 checks the caller and lease, matches the provider instance to that lease and
-checks the lease again after sampling. The Docker adapter in Isle owns the
-Docker connection, the container identity checks and the metric calculations.
+checks the lease again after sampling. Both local Docker adapters verify container ownership and sample the workload through the Docker Engine.
 
 ## Test it
 
-This checkout uses the adjacent `../isle` and `../isle/opensandbox` modules for
-the new stats contract until the corresponding module versions are released.
+Unit tests for native Docker use a simulated Engine. To also run the lifecycle check against a disposable local Engine, set `ATOLL_NATIVE_TEST_SOCKET` to its absolute Unix socket path and run `go test ./internal/adapter/provider/dockernative -run TestDockerEngineLifecycle -count=1`.
 
 ```sh
 make check                    # unit tests, and the controller on a PostgreSQL in Docker

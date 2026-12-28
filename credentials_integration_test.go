@@ -63,7 +63,9 @@ func TestCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.c.Credentials = nil
+	cfg := s.c
+	cfg.Credentials = nil
+	s = open(t, s.db, cfg)
 	if _, err := s.Apply(ctx, "alice", "three", Order{Template: "build"}); !errors.Is(err, ErrClosed) || strings.Contains(err.Error(), "git") {
 		t.Errorf("without the value: %v", err)
 	}

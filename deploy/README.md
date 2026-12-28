@@ -33,7 +33,32 @@ done
 
 If the machine's name server is in one of these networks, allow port 53 to it first.
 
-## 2. Docker
+## 2. Select the sandbox provider
+
+The top-level TOML setting `provider` selects the runtime at startup. Both local modes use `docker.socket` and `docker.pids`. Access to this socket gives the controller administrator privileges on the Docker host.
+
+| Value | Runtime | Configuration |
+|---|---|---|
+| `docker` | Local Engine with OpenSandbox agent and network sidecar | Existing local Docker configurations retain their behavior. Docker Engine 28 or later is required. |
+| `cubesandbox` | MicroVM on a self-hosted Cube cluster | Follow the [CubeSandbox guide](cubesandbox.md) for CubeAPI, CubeProxy, template IDs and disk monitoring. |
+| `docker-native` | One offline workload container, managed through the Engine API | Local Unix socket and Docker Engine 25 or later, supporting API 1.44. Omit `docker.agent_image`, `docker.sidecar_image`, preview URLs and credentials. |
+| `opensandbox` | OpenSandbox server | Configure `origin` and `provider_key` as described in the [server guide](opensandbox.md). |
+
+All four providers publish uploads by renaming a fully transferred file from a private directory inside the destination's parent. Workload images must provide a POSIX shell, GNU or BusyBox-compatible `stat -c` and `mv -T`, and the standard `mkdir`, `rmdir`, `rm`, `chmod` and `chown` utilities. The upload identity needs write access to the parent directory and any existing destination. A final symlink, directory or special file is rejected. Existing owner, group and ordinary permission bits are preserved. A replacement is a new inode, so hard links still refer to the old file and extended attributes, ACLs and privilege bits are not copied. New files use the helper's umask. A controller or guest crash can leave a hidden `.atoll-upload-*` staging directory until the sandbox is deleted.
+
+### Native Docker for offline work
+
+Keep the common Ward, database, network, capacity and disk settings in [atoll.toml](atoll.toml). Change the existing top-level `provider` to `"docker-native"` and point `docker.socket` at your local Unix socket. On a development Mac the socket path can be read with `docker context inspect --format '{{.Endpoints.docker.Host}}'`. Enter the absolute path following `unix://`. **Confirm the Docker data partition on the deployment host before setting `disk.separate_partition = true`.** Native mode has no verified writable disk quota, so Atoll requires this confirmation for admission.
+
+Choose the Ward app ID in [template-offline.toml](template-offline.toml), then use that template in the deployment commands below. Its official Alpine image is pinned by digest. Docker pulls missing images from the registry. To run a disconnected host, preload the template and probe images by digest. A running sandbox has only loopback. Bake compilers, interpreters and dependencies into your template image ahead of time.
+
+- The container runs as UID/GID 65534. Its root filesystem is read-only. The default directory is `/work`. It and `/tmp` are writable tmpfs mounts, each capped at half of `memory_mib`. Files, command output and processes share the sandbox's memory allowance. These files are lost when Docker stops the container. A controller restart leaves a running container intact.
+- Use a Linux image with `/bin/sh` and the command and file utilities provided by Alpine 3.23 BusyBox. An image that declares Docker `VOLUME` is rejected because the anonymous volume would fall outside the sandbox's storage limits. Docker receives CPU, memory and PID limits, all Linux capabilities are dropped, privilege escalation is disabled, and no ports or host volumes are requested.
+- Command execution needs the Alpine BusyBox shell and utilities, including `/bin/sh`, `setsid`, `mkfifo`, `head -c`, `tail -c`, `wc`, `sleep`, `timeout`, `date`, `touch`, `mv` and `env`. For file operations the image must also provide `mkdir`, `cat`, `rm` and `stat -c` with `%f`, `%s` and `%Y`. Upload and download accept regular files and reject a final symbolic link. Removing a symbolic link removes the link itself. Directories cannot be removed through the file API.
+- Offline templates leave `public`, `domains`, `credentials`, `previews`, `warm` and `disk_mib` empty or zero. Requests for these features are refused. Commands, file transfers, lease renewal and workload metrics are available. The controller periodically removes expired containers, including after its own restart.
+- `atoll verify` creates two offline sandboxes. It checks loopback-only interfaces, separate network namespaces and cgroup v2 CPU, memory and PID limits. A false `disk` result is expected because per-template disk quotas are unsupported. Credential verification does not run for this mode.
+
+### Local Docker with OpenSandbox components
 
 Install Docker Engine 28 or later. atoll starts the sandboxes itself, with two images of [OpenSandbox](https://github.com/alibaba/OpenSandbox) that it names by their digests: the agent, which runs commands inside a sandbox, and the sidecar, which enforces its network policy. No other service is needed.
 
@@ -50,6 +75,15 @@ nmap -Pn -p 1024-65535 THE_MACHINE   # must find no open port of a sandbox
 
 To let an OpenSandbox server start the sandboxes instead, see [opensandbox.md](opensandbox.md).
 
+### Switching providers
+
+A provider change takes effect when Atoll restarts. Live containers, commands and files remain with the backend that created them. Use the following procedure in either direction.
+
+1. Pause new creates and extensions at your client or ingress. Keep the current controller running with its original configuration so active leases can finish and cleanup can complete.
+2. Use `atoll lease list` and `atoll review` with the old configuration. Wait for leases to end or explicitly stop the specific leases you intend to retire. Confirm their removal with the old provider, including any pending creations. Disable incompatible templates before reopening admission.
+3. Stop the old controller after draining. Select the new `provider` in the TOML file and run `atoll check -config atoll.toml`. Start Atoll with that same file. The backend identity includes the provider. A lease still bound to a different backend blocks startup. Changing `backend_id` does not migrate a lease.
+4. Run `atoll verify -config atoll.toml` against the new backend. Publish a compatible template and test a lease with a Ward caller before resuming traffic. For `docker-native` use `atoll template publish template-offline.toml -config atoll.toml`. Switching back requires draining and verifying again.
+
 ## 3. Ward
 
 - Set `enabled = true` under `[authz]` in its configuration. Ward looks nobody up for atoll otherwise: whoever wants a sandbox gets a 503, and atoll's log names the setting.
@@ -60,18 +94,19 @@ To let an OpenSandbox server start the sandboxes instead, see [opensandbox.md](o
 
 Fill in [atoll.toml](atoll.toml). In `network.hosts` name **every public address of the machine**, IPv4 and IPv6, and any that a router or the cloud translates to it. atoll denies all internal networks by itself, but cannot find these out. It refuses addresses of examples, and private ones alone unless `network.no_public_address = true` confirms that nothing on the Internet leads to the machine.
 
-If the machine's name servers are public, such as 8.8.8.8, name them there too. The sidecar lets every sandbox connect to its name servers, on every port, even one that shall reach nothing: a name server that also answers on port 443 is a way out for data. Names still resolve when the address is denied. `atoll verify` fails until it is.
+For OpenSandbox-backed modes, if the machine's name servers are public, such as 8.8.8.8, name them there too. The sidecar lets every sandbox connect to its name servers, on every port, even one that shall reach nothing: a name server that also answers on port 443 is a way out for data. Names still resolve when the address is denied. `atoll verify` fails until it is.
 
 atoll's own `addr` is on loopback. Requests carry access tokens, so atoll refuses an address that others reach, unless `[identity]` serves TLS on it or `behind_tls_proxy = true` confirms that only a TLS proxy gets there. Then:
 
 ```sh
 atoll check -config atoll.toml
 atoll -config atoll.toml &         # serves, but hands out no sandboxes yet
-atoll verify -config atoll.toml    # up to a minute; needs three small sandboxes
-atoll template publish template.toml -config atoll.toml
+atoll verify -config atoll.toml    # run against the selected backend
+atoll template publish template.toml -config atoll.toml   # docker with OpenSandbox components
+# For docker-native, publish template-offline.toml instead.
 ```
 
-`atoll verify` starts a sandbox of each kind and tries what none may do: reach the machine, the metadata service, the internal networks and each other. It prints each test and stores the result with the time, the operator, the backend and its version: that of Docker, with the two images and `docker.pids`. **Until `network`, `peers` and `resources`, the limits on processes and memory, pass, atoll answers every creation with 503.** So it does while `disk` is false and `disk.separate_partition` is not set. The command then ends with an error. The same happens after a change of that version, of `backend_id` or of `network.hosts`; run it again then, and after every change of the machine's network or of an image. A failure under `limits` only warns.
+For the OpenSandbox-backed modes, `atoll verify` starts a sandbox of each kind and tries what none may do: reach the machine, the metadata service, the internal networks and each other. It prints each test and stores the result with the time, the operator, the backend and its version: that of Docker, with the two images and `docker.pids`. **Until `network`, `peers` and `resources`, the limits on processes and memory, pass, atoll answers every creation with 503.** So it does while `disk` is false and `disk.separate_partition` is not set. The command then ends with an error. The same happens after a change of that version, of `backend_id` or of `network.hosts`; run it again then, and after every change of the machine's network or of an image. A failure under `limits` only warns.
 
 **Compare `tried` in its output with the machine's addresses.** A connection to an address that nobody has times out, just like one that the policy stops: a wrong address in `network.hosts` looks fine.
 
@@ -80,6 +115,8 @@ After that atoll asks the backend for the policy of each sandbox, before anyone 
 Keep the login that runs the operators' commands apart from the one that atoll serves with: its name is what the audit trail shows.
 
 ### Fast starts
+
+This warm pool is available with the local `docker` provider.
 
 A new sandbox takes a few tenths of a second, and seconds when many are asked for at once. With `warm = 3`, a template keeps up to three that run already, and one of them is handed out in about 0.1 s.
 
@@ -123,10 +160,11 @@ Restart atoll after a change, then publish the template; the operators' commands
 
 ## 5. Before going live
 
-None of this has been done for you: the tests ran on a Mac. Do it on the Linux machine that will serve, with its final configuration.
+The native provider has been exercised against a local Docker Engine on macOS. Production acceptance on your Linux host still requires the following checks with its final configuration.
 
 - [ ] Run `atoll verify`. `network`, `peers` and `resources` must be true, and `limits` without warnings.
-- [ ] Run the acceptance tests of this repository there, before the machine serves anybody: `ATOLL_TEST_LONG=10m sh integration/run.sh -timeout 40m -v`. They take a quarter of an hour, start servers of their own, and refuse to run if atoll has sandboxes on the machine.
+- [ ] For native Docker, run the opt-in Engine test on a disposable daemon. Set `ATOLL_NATIVE_TEST_SOCKET` to its Unix socket path and run `go test -count=1 ./internal/adapter/provider/dockernative -run TestDockerEngineLifecycle`. Exercise a command, cancellation, file upload/download, stats and lease expiry with a Ward caller using the offline template.
+- [ ] For the original local Docker provider, run the acceptance tests of this repository there, before the machine serves anybody: `ATOLL_TEST_LONG=10m sh integration/run.sh -timeout 40m -v`. They take a quarter of an hour, start servers of their own, and refuse to run if atoll has sandboxes on the machine.
 - [ ] Compare `tried` in the output of `atoll verify` with the real addresses of the machine, and with those that a router or the cloud translates to it. A wrong address passes: atoll cannot tell it from one that is blocked.
 - [ ] If the machine uses public name servers, put them into `network.hosts` and check that a sandbox still resolves names. This was tested with a simulated name server only.
 - [ ] Give Docker's data a partition of its own, then set `disk.separate_partition = true`, and limit the size of Docker's logs. The setting is your word: atoll does not check the partition.
@@ -145,7 +183,7 @@ Later, after a change of the probe image, run `atoll verify` again by hand. atol
 
 A template opens domains, or the public Internet, or nothing. **It cannot open an internal network**, not even through a name that resolves into one. A service that sandboxes need, such as a package mirror, must have a public address. An open domain is also a way out for data: whoever can push to GitHub from a sandbox can push anything. It opens every port of the addresses that the name resolves to, and with them perhaps other sites of the same CDN.
 
-Each sandbox has a sidecar container that enforces its policy. It takes about 6 MiB of memory, 512 MiB at most, which `[capacity]` does not count.
+In the OpenSandbox-backed modes each sandbox has a sidecar container that enforces its policy. It takes about 6 MiB of memory, 512 MiB at most, which `[capacity]` does not count.
 
 ### Disk
 
@@ -191,4 +229,4 @@ The credentials need to create and read the durable consumer `atoll` of the stre
 
 atoll can be killed at any time: nothing is created twice and no command is started twice. A command whose start was interrupted is `unknown`, and its caller decides. A creation whose outcome nobody knows keeps its place in the quota until it is found, or until ten minutes after its expiry with three lookups that found nothing. `atoll review` lists what is unresolved.
 
-While atoll is down, nothing ends the sandboxes that expire: they go within half a minute of its return. To end them without atoll, run `docker rm -f $(docker ps -aq --filter label=isle-owner=atoll)`. If Docker lost its containers for good, release the leases with `atoll resolve-absent`.
+While atoll is down, nothing ends the sandboxes that expire: they go within half a minute of its return. For manual cleanup, identify the specific container IDs belonging to the affected lease and verify the labels and backend first. Both local providers use the `isle-owner=atoll` label. Native containers additionally have `io.luminyra.atoll.provider=docker-native`. If Docker lost its containers for good, release the leases with `atoll resolve-absent`.
