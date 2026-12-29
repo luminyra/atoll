@@ -64,8 +64,7 @@ func Replace(ctx context.Context, id, dst string, src io.Reader, exec execFunc, 
 	prefix := "PATH=/usr/bin:/bin; export PATH; dst=" + quote(dst) + "; stage=" + quote(stage) + "; "
 	run := func(ctx context.Context, script string) error {
 		_, err := exec(ctx, id, prefix+script)
-		var ce *isle.CommandError
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*isle.CommandError](err); ok {
 			switch ce.Exit {
 			case 13:
 				return isle.ErrDenied

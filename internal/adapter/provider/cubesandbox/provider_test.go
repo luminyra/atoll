@@ -386,7 +386,7 @@ func TestCubePendingPublication(t *testing.T) {
 	}
 	const writers = 8
 	results := make(chan result, writers)
-	for i := 0; i < writers; i++ {
+	for i := range writers {
 		go func() {
 			d := s.Expires.Add(time.Duration(i) * time.Second)
 			results <- result{d, p.markPending(s.Request, d)}

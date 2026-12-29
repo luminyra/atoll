@@ -45,7 +45,7 @@ func (f execHTTP) RoundTrip(r *http.Request) (*http.Response, error) { return f(
 func TestExecExitWaitsForPublication(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	n := 0
-	p := &Provider{engine: engine{http: &http.Client{Transport: execHTTP(func(r *http.Request) (*http.Response, error) {
+	p := &Provider{http: &http.Client{Transport: execHTTP(func(r *http.Request) (*http.Response, error) {
 		n++
 		if r.URL.Path != api+"/exec/"+id+"/json" {
 			t.Fatal(r.URL)
@@ -55,7 +55,7 @@ func TestExecExitWaitsForPublication(t *testing.T) {
 			b = "{\"Running\":false,\"ExitCode\":7}"
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(b)), Header: make(http.Header)}, nil
-	})}}}
+	})}}
 	code, err := p.execExit(t.Context(), id)
 	if err != nil || code != 7 || n != 2 {
 		t.Fatalf("code %d after %d inspections: %v", code, n, err)
