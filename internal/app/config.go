@@ -565,7 +565,7 @@ func (c Config) controller() (atoll.Config, error) {
 	return atoll.Config{
 		ReadStorage: readStorage,
 		Credentials: credentials,
-		BackendID: c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, PreviewMode: previewMode(c.Preview), Parallel: c.Leases.Parallel, WarmFor: c.Leases.WarmFor,
+		BackendID:   c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, PreviewMode: previewMode(c.Preview), Parallel: c.Leases.Parallel, WarmFor: c.Leases.WarmFor,
 		Limits: atoll.Limits{
 			Leases: c.Leases.Limit, CPU: c.Leases.CPU, MemoryMiB: c.Leases.MemoryMiB,
 			TotalLeases: c.Capacity.Leases, TotalCPU: c.Capacity.CPU, TotalMemoryMiB: c.Capacity.MemoryMiB,

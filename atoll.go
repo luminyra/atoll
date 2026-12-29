@@ -161,11 +161,11 @@ type Config struct {
 	PreviewURL      string
 	// PreviewMode describes how the preview edge is exposed to clients.
 	// It is informational and does not weaken the authorization checks.
-	PreviewMode      string
-	Credentials     map[string]string
-	WarmFor         time.Duration
-	Limits          Limits
-	Disk            Disk
+	PreviewMode string
+	Credentials map[string]string
+	WarmFor     time.Duration
+	Limits      Limits
+	Disk        Disk
 	// ReadStorage measures the backing storage of a remote VM cluster, in MiB.
 	ReadStorage func(context.Context) (totalMiB, freeMiB int64, err error)
 	Parallel    int
