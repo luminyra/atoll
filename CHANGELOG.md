@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-29
+
+Released as `v0.13.0`.
+
 ### Changed
 
 - Uploads on all four sandbox providers atomically replace a regular file after a complete transfer. An oversized or interrupted upload leaves the destination unchanged.
