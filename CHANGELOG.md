@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
+Released as `v0.15.0`.
+
+### Added
+
+- Serve authenticated sandbox previews over a private Unix socket with the same host, origin and cookie checks as TCP previews.
+
 ## [0.14.1] - 2026-12-30
 
 Released as `v0.14.1`.

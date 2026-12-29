@@ -147,6 +147,49 @@ func TestLoadRejectsInvalidSettings(t *testing.T) {
 	}
 }
 
+func TestSocketPreviewDoesNotRequireATCPAddress(t *testing.T) {
+	vars := map[string]string{
+		"ATOLL_DATABASE_URL":   "postgres://db/atoll",
+		"ATOLL_PROVIDER":       "opensandbox",
+		"ATOLL_ORIGIN":         "http://127.0.0.1:8080",
+		"ATOLL_PROVIDER_KEY":   "sandbox-token",
+		"ATOLL_BACKEND_ID":     "eu",
+		"ATOLL_NETWORK_HOSTS":  "11.0.0.7",
+		"ATOLL_PREVIEW_URL":    "https://*.preview.example",
+		"ATOLL_PREVIEW_ADDR":   "not-an-address",
+		"ATOLL_PREVIEW_SOCKET": filepath.Join(t.TempDir(), "preview.sock"),
+	}
+	cfg, err := Load(nil, env(vars), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Preview.Socket == "" || cfg.Preview.URL == "" {
+		t.Fatalf("preview config = %+v", cfg.Preview)
+	}
+	controller, err := cfg.controller()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if controller.PreviewMode != "standalone" {
+		t.Fatalf("preview mode = %q, want standalone", controller.PreviewMode)
+	}
+}
+
+func TestSocketPreviewRequiresURL(t *testing.T) {
+	vars := map[string]string{
+		"ATOLL_DATABASE_URL":   "postgres://db/atoll",
+		"ATOLL_PROVIDER":       "opensandbox",
+		"ATOLL_ORIGIN":         "http://127.0.0.1:8080",
+		"ATOLL_PROVIDER_KEY":   "sandbox-token",
+		"ATOLL_BACKEND_ID":     "eu",
+		"ATOLL_NETWORK_HOSTS":  "11.0.0.7",
+		"ATOLL_PREVIEW_SOCKET": filepath.Join(t.TempDir(), "preview.sock"),
+	}
+	if _, err := Load(nil, env(vars), io.Discard); err == nil || !strings.Contains(err.Error(), "needs preview.url") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestLoadRejectsTheRemovedFlyProvider(t *testing.T) {
 	_, err := Load(nil, env(map[string]string{
 		"ATOLL_DATABASE_URL": "postgres://db/atoll",

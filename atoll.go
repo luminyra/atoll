@@ -159,6 +159,9 @@ type Config struct {
 	Local           bool
 	ProbeImage      string
 	PreviewURL      string
+	// PreviewMode describes how the preview edge is exposed to clients.
+	// It is informational and does not weaken the authorization checks.
+	PreviewMode      string
 	Credentials     map[string]string
 	WarmFor         time.Duration
 	Limits          Limits
@@ -340,6 +343,7 @@ func (s *Service) appConfigWithAuditor(auditor sandboxes.Auditor) sandboxes.Conf
 		Local:           s.c.Local,
 		ProbeImage:      s.c.ProbeImage,
 		PreviewURL:      s.c.PreviewURL,
+		PreviewMode:     s.c.PreviewMode,
 		Credentials:     s.c.Credentials,
 		WarmFor:         s.c.WarmFor,
 		Limits:          s.c.Limits,

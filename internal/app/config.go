@@ -327,6 +327,10 @@ type Preview struct {
 	// are the sandboxes'.
 	URL  string `toml:"url" env:"URL" usage:"where browsers reach previews of sandboxes, such as https://*.preview.example.com; empty serves none"`
 	Addr string `toml:"addr" env:"ADDR" default:"127.0.0.1:9150" usage:"address of the previews, without TLS; one that is not loopback needs behind_tls_proxy"`
+	// Socket is an optional private Unix socket for a separately deployed
+	// preview edge. The lease controller remains the only process that can
+	// authorize and proxy a visit. The edge must preserve the original Host.
+	Socket string `toml:"socket" env:"SOCKET" usage:"private Unix socket for a preview edge; empty disables the separate edge"`
 }
 
 // Internal serves /livez, /readyz and /metrics, and Ward's webhook, which
@@ -436,13 +440,22 @@ func (c Config) Validate() error {
 			}
 			return nil
 		})),
-		veto.When(c.Preview.URL != "", veto.Field("preview.addr", c.Preview.Addr, func(s string) error {
+		veto.When(c.Preview.URL != "" && c.Preview.Socket == "", veto.Field("preview.addr", c.Preview.Addr, func(s string) error {
 			host, _, err := net.SplitHostPort(s)
 			if err != nil {
 				return veto.Fail("ADDRESS", "must be host:port")
 			}
 			if !loopback(host) && !c.BehindTLSProxy {
 				return veto.Fail("PLAINTEXT", "would take the secrets of links in the clear: use loopback, or behind_tls_proxy to confirm that only a TLS proxy reaches it")
+			}
+			return nil
+		})),
+		veto.When(c.Preview.Socket != "", veto.Field("preview.socket", c.Preview.Socket, func(s string) error {
+			if !filepath.IsAbs(s) {
+				return veto.Fail("SOCKET", "must be an absolute Unix socket path")
+			}
+			if c.Preview.URL == "" {
+				return veto.Fail("PREVIEW", "needs preview.url")
 			}
 			return nil
 		})),
@@ -552,7 +565,7 @@ func (c Config) controller() (atoll.Config, error) {
 	return atoll.Config{
 		ReadStorage: readStorage,
 		Credentials: credentials,
-		BackendID:   c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, Parallel: c.Leases.Parallel, WarmFor: c.Leases.WarmFor,
+		BackendID: c.BackendID, Provider: p, Hosts: hosts, NoPublicAddress: c.Network.NoPublicAddress, Local: c.localOrigin(), ProbeImage: c.ProbeImage, PreviewURL: c.Preview.URL, PreviewMode: previewMode(c.Preview), Parallel: c.Leases.Parallel, WarmFor: c.Leases.WarmFor,
 		Limits: atoll.Limits{
 			Leases: c.Leases.Limit, CPU: c.Leases.CPU, MemoryMiB: c.Leases.MemoryMiB,
 			TotalLeases: c.Capacity.Leases, TotalCPU: c.Capacity.CPU, TotalMemoryMiB: c.Capacity.MemoryMiB,
@@ -560,6 +573,16 @@ func (c Config) controller() (atoll.Config, error) {
 		},
 		Disk: atoll.Disk{Interval: c.Disk.Interval, MinFreeMiB: int64(c.Disk.MinFreeMiB), Separate: c.Disk.SeparatePartition},
 	}, err
+}
+
+func previewMode(p Preview) string {
+	if p.URL == "" {
+		return "disabled"
+	}
+	if p.Socket != "" {
+		return "standalone"
+	}
+	return "integrated"
 }
 
 // Program returns how atoll loads its configuration.

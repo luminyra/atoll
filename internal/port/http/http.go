@@ -195,11 +195,25 @@ func Endpoints(svc *sandboxes.Service) map[string]Endpoint {
 			if in.TTLSeconds < 0 || in.TTLSeconds > 86400 {
 				in.TTLSeconds = -1
 			}
-			return svc.Preview(r.Context(), t, r.PathValue("id"), in.Port, time.Duration(in.TTLSeconds)*time.Second)
+			created, err := svc.Preview(r.Context(), t, r.PathValue("id"), in.Port, time.Duration(in.TTLSeconds)*time.Second)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"id":         created.ID,
+				"port":       created.Port,
+				"url":        created.URL,
+				"created_at": created.Created,
+				"expires_at": created.Expires,
+				"mode":       svc.PreviewMode(),
+			}, nil
 		},
 		"GET /v1/leases/{id}/previews": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
 			list, err := q.Previews(r.Context(), t, r.PathValue("id"))
-			return map[string]any{"previews": list}, err
+			if list == nil {
+				list = []sandbox.Preview{}
+			}
+			return map[string]any{"previews": list, "mode": svc.PreviewMode()}, err
 		},
 		"DELETE /v1/leases/{id}/previews/{pid}": func(_ http.ResponseWriter, r *http.Request, t string) (any, error) {
 			return nil, svc.ClosePreview(r.Context(), t, r.PathValue("id"), r.PathValue("pid"))

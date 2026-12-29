@@ -26,6 +26,7 @@ type Config struct {
 	Local           bool
 	ProbeImage      string
 	PreviewURL      string
+	PreviewMode     string
 	Credentials     map[string]string
 	WarmFor         time.Duration
 	Limits          sandbox.Limits
@@ -208,6 +209,19 @@ func (s *Service) Denied() []netip.Prefix { return s.denied }
 
 // PreviewSite returns the configured preview site, or nil without previews.
 func (s *Service) PreviewSite() *sandbox.PreviewSite { return s.site }
+
+// PreviewMode reports the configured edge exposure without disclosing any
+// link secret. It is used by the lease API so clients can choose the right
+// control surface while the visit is still authorized by this service.
+func (s *Service) PreviewMode() string {
+	if s.c.PreviewMode == "" {
+		if s.site == nil {
+			return "disabled"
+		}
+		return "integrated"
+	}
+	return s.c.PreviewMode
+}
 
 // Limits returns the configured tenant and machine limits.
 func (s *Service) Limits() sandbox.Limits { return s.c.Limits }

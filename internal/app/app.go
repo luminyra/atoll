@@ -355,9 +355,15 @@ func newService(c *ioc.Container) (*Service, error) {
 	addrs["api"] = server.Addr
 	lifecycle.Add(srv.Serve("api", server))
 	if cfg.Preview.URL != "" {
-		server := srv.HTTP(cfg.Preview.Addr, previews)
-		addrs["preview"] = server.Addr
-		lifecycle.Add(srv.Serve("preview", server))
+		if cfg.Preview.Socket != "" {
+			socket := newPreviewSocketServer(cfg.Preview.Socket, previews)
+			addrs["preview_socket"] = socket.Addr
+			lifecycle.Add(srv.Serve("preview-socket", socket))
+		} else {
+			server := srv.HTTP(cfg.Preview.Addr, previews)
+			addrs["preview"] = server.Addr
+			lifecycle.Add(srv.Serve("preview", server))
+		}
 	}
 	if m.announcer != nil {
 		lifecycle.Add(srv.Serve("announce", m.announcer))
