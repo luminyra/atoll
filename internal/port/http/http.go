@@ -74,7 +74,7 @@ func Endpoints(svc *sandboxes.Service) map[string]Endpoint {
 		},
 		"POST /v1/leases": func(w http.ResponseWriter, r *http.Request, t string) (any, error) {
 			var in sandbox.Order
-			if err := decode(w, r, &in); err != nil {
+			if err := decode(r, &in); err != nil {
 				return nil, err
 			}
 			return svc.Apply(r.Context(), t, r.Header.Get("Idempotency-Key"), in)
@@ -108,7 +108,7 @@ func Endpoints(svc *sandboxes.Service) map[string]Endpoint {
 			var in struct {
 				TTLSeconds int64 `json:"ttl_seconds"`
 			}
-			if err := decode(w, r, &in); err != nil {
+			if err := decode(r, &in); err != nil {
 				return nil, err
 			}
 			if in.TTLSeconds < 0 || in.TTLSeconds > 86400 {
@@ -118,7 +118,7 @@ func Endpoints(svc *sandboxes.Service) map[string]Endpoint {
 		},
 		"POST /v1/leases/{id}/commands": func(w http.ResponseWriter, r *http.Request, t string) (any, error) {
 			var in sandbox.Run
-			if err := decode(w, r, &in); err != nil {
+			if err := decode(r, &in); err != nil {
 				return nil, err
 			}
 			return svc.Start(r.Context(), t, r.PathValue("id"), r.Header.Get("Idempotency-Key"), in)
@@ -189,7 +189,7 @@ func Endpoints(svc *sandboxes.Service) map[string]Endpoint {
 				Port       int   `json:"port"`
 				TTLSeconds int64 `json:"ttl_seconds"`
 			}
-			if err := decode(w, r, &in); err != nil {
+			if err := decode(r, &in); err != nil {
 				return nil, err
 			}
 			if in.TTLSeconds < 0 || in.TTLSeconds > 86400 {
@@ -241,10 +241,9 @@ func waitOf(w http.ResponseWriter, r *http.Request) (time.Duration, error) {
 	return d, nil
 }
 
-func decode(w http.ResponseWriter, r *http.Request, dst any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest))
-	dec.DisallowUnknownFields()
-	if dec.Decode(dst) != nil || dec.Decode(new(any)) != io.EOF {
+func decode(r *http.Request, dst any) error {
+	body := trans.JSONBody{MaxBytes: maxRequest, DisallowUnknownFields: true}
+	if body.Decode(r.Body, dst) != nil {
 		return sandbox.Refuse(sandbox.ErrInvalid, "the body must be one JSON object of the documented fields")
 	}
 	return nil
