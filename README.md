@@ -125,28 +125,7 @@ Known limits, which the deployment guide explains: one sandbox can fill the disk
 
 ### Upgrade from v0.1.0
 
-This is an offline, one-time upgrade for the original single-template release. Normal startup still refuses its migration checksum. The command accepts only a single completed `0001_init.sql` with SHA-256 `8811a90f78513fc668c71b3f59545117021aaef5fd78472ba2f070c17f8c710f`. Never edit the migration receipt to force a match.
-
-1. Stop new requests. Keep the old controller and its original backend available until every lease has ended. Investigate uncertain creates with the old `atoll review` and follow the old `resolve-absent` procedure with independent evidence. An expiry alone does not prove absence.
-2. Stop all controllers, verify with the provider that no creation or sandbox remains, and keep a reference to that check. Back up the database and verify that it restores. Inspect the old schema with the account that owns it.
-
-   ```sql
-   SELECT current_database(), current_schema(), backend, revision FROM controller_binding WHERE singleton;
-   SELECT id, desired, actual FROM leases WHERE desired <> 'gone' OR actual <> 'gone';
-   ```
-
-3. The second query must return no rows. Use the new binary and current configuration with the same database and schema. Pass the exact old binding from the first query, including the provider type prefix. Use a non-secret evidence reference of 1 to 256 bytes. The command checks the database and records the operator's database login and evidence in the chained audit trail. It does not contact the provider.
-
-   ```sh
-   atoll upgrade-v0.1.0 "$OLD_BACKEND" "$OLD_REVISION" "$EVIDENCE_REF" -config "atoll.toml"
-   ```
-
-4. The archive, migrations 0001–0005, replay protection and `schema.upgrade` event commit together. An error before commit rolls everything back. If the connection drops, check the migration receipts and audit event before proceeding. A second upgrade is refused. To go back after commit, keep controllers stopped and restore the backup before admitting any new leases.
-5. Start the new controller with the current configuration. Run `atoll verify` and publish templates with explicit resource limits and access grants. The old schema did not store enough information to reconstruct them.
-
-Operators can query the original rows in `v010_leases`, `v010_lease_resolutions`, `v010_controller_binding` and `v010_cask_migrations`. Keep these read-only tables in the same schema and keep the service account's read access to `v010_leases`. The tenant API shows current leases only. An old request has no reliable input fingerprint. Its original tenant, actor and idempotency key remain reserved even after a restart. Once admission checks pass, reuse returns HTTP 409. Use a new key for a new sandbox.
-
-Run `sh integration.sh -run TestUpgradeV010` for the migration regression tests in a disposable PostgreSQL database. With an existing test server, set `ATOLL_TEST_DATABASE_URL` and run `go test -race -count=1 -tags integration -run TestUpgradeV010 .`. Each test creates and drops its own schema.
+atoll no longer converts a v0.1.0 database, and refuses to start on one. Upgrade it to v0.13.0 first, with the `atoll upgrade-v0.1.0` command of that version and [its instructions](https://github.com/luminyra/atoll/blob/v0.13.0/README.md#upgrade-from-v010), then install the current version. In a database converted that way, keep the `v010_*` tables and the service account's read access to `v010_leases`: they reserve the old request keys.
 
 ## Embed it
 

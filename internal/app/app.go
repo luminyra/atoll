@@ -100,28 +100,6 @@ func Run(ctx context.Context, args []string, o Options) (err error) {
 	return s.lifecycle.Run(ctx)
 }
 
-// UpgradeV010 runs offline. The old binding predates OpenOperator and
-// the new provider must not be contacted during the upgrade.
-func UpgradeV010(ctx context.Context, args []string, o Options, backend, revision, evidence string) (err error) {
-	cfg, err := Load(args, o.Lookup, output(o))
-	if err != nil {
-		return err
-	}
-	db, err := open(cfg, nil)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := db.Close(); closeErr != nil {
-			err = errors.Join(err, redact("closing the database", closeErr, cfg))
-		}
-	}()
-	if err := atoll.UpgradeV010(ctx, db, backend, revision, evidence); err != nil {
-		return redact("cannot upgrade v0.1.0", err, cfg)
-	}
-	return nil
-}
-
 // Operate opens the operators' part of atoll for the configured backend,
 // without migrating, and passes it to fn with the operator's name, their
 // database login. args are the command-line arguments after the command.

@@ -15,8 +15,6 @@
 //	                                                 end leases at once, with everything in them
 //	atoll caller delete APP [ID...] [-yes]           end what users and machines have whom Ward deleted and atoll missed
 //	atoll review                                     list leases that need review
-//	atoll upgrade-v0.1.0 BACKEND REVISION EVIDENCE_REF
-//	                                                 archive a drained v0.1.0 installation
 //	atoll resolve-absent LEASE CHECKS EVIDENCE_REF   confirm a lease's sandbox is gone
 //	atoll check                                      validate the configuration and exit
 //	atoll version                                    print the version
@@ -50,7 +48,6 @@ func main() {
 const usage = `usage: atoll [flags]
        atoll verify | review | check | version [flags]
        atoll resolve-absent LEASE CHECKS EVIDENCE_REF [flags]
-       atoll upgrade-v0.1.0 BACKEND REVISION EVIDENCE_REF [flags]
        atoll template publish FILE | list | rollback NAME VERSION | disable NAME | enable NAME | revoke NAME VERSION [flags]
        atoll lease list [--actor ID] [--tenant TENANT] | stop ID | stop --actor ID | stop --tenant TENANT [flags]
        atoll quota set TENANT LEASES CPU MEMORY_MIB | clear TENANT [flags]
@@ -191,13 +188,6 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 		return app.Run(ctx, args, o)
 	}
 	switch args[0] {
-	case "upgrade-v0.1.0":
-		if len(args) < 4 || slices.ContainsFunc(args[1:4], func(s string) bool {
-			return strings.TrimSpace(s) == "" || strings.HasPrefix(s, "-")
-		}) {
-			return srv.UsageError(errors.New(usage))
-		}
-		return app.UpgradeV010(ctx, args[4:], o, args[1], args[2], args[3])
 	case "check":
 		return app.Check(ctx, args[1:], o, stdout)
 	case "caller":

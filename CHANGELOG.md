@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the command `atoll upgrade-v0.1.0` and the exported function `UpgradeV010`, which converted a v0.1.0 database once. v0.13.0 is the last version with them: upgrade a v0.1.0 installation to v0.13.0 first, by [its instructions](https://github.com/luminyra/atoll/blob/v0.13.0/README.md#upgrade-from-v010), then to this version. The migrations are unchanged, and databases of v0.13.0, converted ones too, need nothing.
+
 ## [0.13.0] - 2026-12-29
 
 Released as `v0.13.0`.

@@ -149,12 +149,6 @@ func CheckPreviewURL(u string) error {
 	return bridgeError(sandbox.CheckPreviewURL(u))
 }
 
-// UpgradeV010 archives a drained v0.1.0 installation and installs the current
-// schema.
-func UpgradeV010(ctx context.Context, db *cask.DB, backend, revision, evidence string) error {
-	return persistence.UpgradeV010(ctx, db, backend, revision, evidence)
-}
-
 // Config configures an atoll Service.
 type Config struct {
 	BackendID       string

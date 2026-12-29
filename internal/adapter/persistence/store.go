@@ -1,5 +1,5 @@
-// Package persistence implements atoll's PostgreSQL persistence, migrations,
-// schema upgrade, and audit trail adapters using cask and wake.
+// Package persistence implements atoll's PostgreSQL persistence, migrations
+// and audit trail adapters using cask and wake.
 package persistence
 
 import (
