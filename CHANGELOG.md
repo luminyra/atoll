@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0, tools 0.1.1] - 2026-12-29
+
+Released as `v0.14.0`, `tools/v0.1.1`.
+
+### Dependencies
+
+- [`atoll`](https://github.com/luminyra/atoll/compare/v0.13.0...v0.14.0) updates its Go module dependencies, including `crew v0.6.0`, `isle v0.8.0`, `otelcask v0.1.6`, `seal v0.11.0`.
+- [`tools`](https://github.com/luminyra/atoll/compare/tools/v0.1.0...tools/v0.1.1) updates its Go module dependencies, including `sdk v0.3.0`, `keel v0.7.1`.
+
 ### Removed
 
 - **Breaking:** the command `atoll upgrade-v0.1.0` and the exported function `UpgradeV010`, which converted a v0.1.0 database once. v0.13.0 is the last version with them: upgrade a v0.1.0 installation to v0.13.0 first, by [its instructions](https://github.com/luminyra/atoll/blob/v0.13.0/README.md#upgrade-from-v010), then to this version. The migrations are unchanged, and databases of v0.13.0, converted ones too, need nothing.
