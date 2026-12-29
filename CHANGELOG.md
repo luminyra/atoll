@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-30
+
+Released as `v0.14.1`.
+
+### Fixed
+
+- Limit Docker engine responses and lease requests to one bounded JSON value.
+
 ## [0.14.0, tools 0.1.1] - 2026-12-29
 
 Released as `v0.14.0`, `tools/v0.1.1`.
