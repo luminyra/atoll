@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/luminyra/isle"
+	"github.com/luminyra/trans"
 )
 
 // Docker Engine API 1.44 is available from Docker 25 onward.
@@ -101,7 +102,7 @@ func (e engine) call(ctx context.Context, method, path string, q url.Values, in,
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxAnswer))
 		return nil
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxAnswer)).Decode(out); err != nil {
+	if err := (trans.JSONBody{MaxBytes: maxAnswer}).Decode(res.Body, out); err != nil {
 		return fmt.Errorf("%w: docker: %w", isle.ErrUnknown, err)
 	}
 	return nil

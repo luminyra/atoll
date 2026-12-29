@@ -29,7 +29,7 @@ require (
 	github.com/luminyra/srv v0.10.0
 	github.com/luminyra/tick v0.4.0
 	github.com/luminyra/tide v0.5.0
-	github.com/luminyra/trans v0.8.1
+	github.com/luminyra/trans v0.9.0
 	github.com/luminyra/veto v0.4.1
 	github.com/luminyra/wake v0.4.0
 	github.com/luminyra/ward/authz v0.3.0
