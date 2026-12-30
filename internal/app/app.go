@@ -29,8 +29,8 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/tick"
 	"github.com/luminyra/ward/authz"
-	ward "github.com/luminyra/ward/sdk"
-	"github.com/luminyra/ward/sdk/apps"
+	ward "github.com/luminyra/ward/sdk/go"
+	"github.com/luminyra/ward/sdk/go/apps"
 	"github.com/luminyra/writ"
 	"github.com/luminyra/writ/otelwrit"
 )

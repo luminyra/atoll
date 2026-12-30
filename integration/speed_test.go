@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 // TestSpeed measures what a caller waits for: from asking for a sandbox to

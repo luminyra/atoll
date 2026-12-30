@@ -11,7 +11,7 @@ import (
 	"github.com/luminyra/atoll/internal/domain/sandbox"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/ward/authz"
-	wardsdk "github.com/luminyra/ward/sdk"
+	wardsdk "github.com/luminyra/ward/sdk/go"
 )
 
 var _ sandboxes.Identity = Identity{}

@@ -3,17 +3,17 @@ module github.com/luminyra/atoll/integration
 go 1.27.0
 
 replace (
-	github.com/luminyra/atoll/sdk => ../sdk
+	github.com/luminyra/atoll/sdk/go => ../sdk/go
 	github.com/luminyra/atoll/tools => ../tools
 )
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/luminyra/atoll/sdk v0.3.0
+	github.com/luminyra/atoll/sdk/go v0.1.0
 	github.com/luminyra/atoll/tools v0.1.0
 	github.com/luminyra/keel v0.7.1
 	github.com/luminyra/loom v0.7.1
-	github.com/luminyra/ward/sdk v0.15.0
+	github.com/luminyra/ward/sdk/go v0.1.0
 )
 
 require (

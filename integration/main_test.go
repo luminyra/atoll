@@ -30,9 +30,9 @@ import (
 	"uuid"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 // image is Alpine 3.23.

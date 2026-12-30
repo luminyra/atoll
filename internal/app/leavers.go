@@ -14,7 +14,7 @@ import (
 	"github.com/luminyra/obs/oteltrans"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
-	"github.com/luminyra/ward/sdk/leavers"
+	"github.com/luminyra/ward/sdk/go/leavers"
 )
 
 // DeleteCallers finds the users and machines of an app whom Ward deleted

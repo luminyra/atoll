@@ -10,7 +10,7 @@ import (
 
 	"github.com/luminyra/keel"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 	"github.com/luminyra/atoll/tools"
 )
 

@@ -3,7 +3,7 @@ export GOWORK := off
 
 .DEFAULT_GOAL := help
 # acceptance is built, and run by hand: it needs a Ward and a Docker.
-MODULES := . sdk tools integration
+MODULES := . sdk/go tools integration
 
 .PHONY: help fmt fmt-check tidy vet fix test check vuln integration acceptance
 
@@ -27,7 +27,7 @@ fix: ## Fail if go fix would change a file (the CI gate)
 	@for d in $(MODULES); do out=$$(cd "$$d" && $(GO) fix -tags=integration -diff ./...) || exit 1; if [ -n "$$out" ]; then printf '%s\n' "$$out"; exit 1; fi; done
 
 test: ## Run randomized race tests
-	@for d in . sdk tools; do (cd $$d && $(GO) test -race -shuffle=on -count=1 ./...) || exit 1; done
+	@for d in . sdk/go tools; do (cd $$d && $(GO) test -race -shuffle=on -count=1 ./...) || exit 1; done
 
 integration: ## Run the PostgreSQL integration tests in Docker
 	sh integration.sh
