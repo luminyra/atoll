@@ -13,7 +13,7 @@ require (
 	github.com/luminyra/atoll/tools v0.1.0
 	github.com/luminyra/keel v0.7.1
 	github.com/luminyra/loom v0.7.1
-	github.com/luminyra/ward/sdk v0.12.0
+	github.com/luminyra/ward/sdk v0.15.0
 )
 
 require (
@@ -39,7 +39,7 @@ require (
 	github.com/luminyra/trans/rpc v0.8.1 // indirect
 	github.com/luminyra/trans/sse v0.3.1 // indirect
 	github.com/luminyra/veto v0.4.1 // indirect
-	github.com/luminyra/ward/api v0.10.0 // indirect
+	github.com/luminyra/ward/api v0.11.0 // indirect
 	github.com/luminyra/ward/event v0.6.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
