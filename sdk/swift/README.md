@@ -38,10 +38,10 @@ func example(baseURL: URL, token: @escaping Atoll.AccessToken) async throws {
 
 所有方法见 [API.swift](Sources/LuminyraAtoll/API.swift)。
 
-方法和类型由 [契约](../openapi.json) 生成，Go 测试会比对契约与服务端接口。三端共用[同一个生成器](../typescript/tool/generate.mjs)。修改契约后，使用 Node.js 在仓库根目录执行以下操作，应用构建无须 Node.js。
+方法和类型由 [契约](../../clients/openapi.json) 生成，Go 测试会比对契约与服务端接口。三端共用[同一个生成器](../typescript/tool/generate.mjs)。修改契约后，使用 Node.js 在仓库根目录执行以下操作，应用构建无须 Node.js。
 
 ```sh
-cd clients/typescript
+cd sdk/typescript
 npm ci
 npm run generate
 ```

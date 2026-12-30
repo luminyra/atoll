@@ -1,4 +1,4 @@
-// Shared by every Luminyra client and written by clients/typescript/tool/generate.mjs. Do not edit here.
+// Shared by every Luminyra client and written by sdk/typescript/tool/generate.mjs. Do not edit here.
 import Foundation
 import CoreFoundation
 #if canImport(FoundationNetworking)

@@ -6,7 +6,7 @@ Browser ES modules with TypeScript declarations and no runtime dependencies.
 ## Install from source
 
 With Node 22 or later, run `npm ci`, `npm test` and `npm pack` in
-`clients/typescript`. In your application install the resulting archive.
+`sdk/typescript`. In your application install the resulting archive.
 
 ```sh
 npm install /path/to/luminyra-atoll-0.1.0.tgz
@@ -61,8 +61,8 @@ the final command state. Stopping a lease is a separate explicit operation.
 
 ## Contract
 
-[clients/openapi.json](../openapi.json) describes the user API, and a Go test compares it
+[clients/openapi.json](../../clients/openapi.json) describes the user API, and a Go test compares it
 with the handlers. `npm run generate` writes the methods and types and the HTTP code of all three
-clients from it. Names that differ between the languages are in [clients/rpc.json](../rpc.json).
+clients from it. Names that differ between the languages are in [clients/rpc.json](../../clients/rpc.json).
 The [generator](tool/generate.mjs) is the same in every service. Change it in
 [luminyra/.github](https://github.com/luminyra/.github/tree/main/clients) and run `sync.sh` there.

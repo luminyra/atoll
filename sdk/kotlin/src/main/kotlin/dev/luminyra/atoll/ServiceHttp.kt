@@ -1,5 +1,5 @@
-// Shared by every Luminyra client and written by clients/typescript/tool/generate.mjs. Do not edit here.
-package dev.luminyra.{{client}}
+// Shared by every Luminyra client and written by sdk/typescript/tool/generate.mjs. Do not edit here.
+package dev.luminyra.atoll
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -59,26 +59,10 @@ internal class ServiceHttp(
     baseUrl: String,
     private val accessToken: suspend () -> String?,
     client: OkHttpClient,
-//#if appId
-    private val appId: String,
-//#end
 ) {
     private val base = endpoint(baseUrl).also { require(it.query == null) }
     private val transport = client.isolated()
     private val files by lazy { client.isolated(transfer = true) }
-//#if appId
-
-    init { require(appId.isNotBlank()) { "Ward app ID required" } }
-
-    private val cookieName = "__Host-ward_rt_" + appId.lowercase()
-    @Volatile internal var credential: RefreshCredential? = null
-
-    private fun acceptCookie(response: Response) {
-        val cookie = Cookie.parseAll(base, response.headers).firstOrNull { it.name == cookieName } ?: return
-        credential = if (cookie.secure && cookie.httpOnly && cookie.hostOnly && cookie.path == "/")
-            RefreshCredential(cookie.value, cookie.expiresAt).takeIf { it.usable } else null
-    }
-//#end
 
     fun url(path: String): HttpUrl = base.newBuilder()
         .encodedPath(base.encodedPath.trimEnd('/') + path).build()
@@ -111,13 +95,6 @@ internal class ServiceHttp(
             }
         }
 
-//#if appId
-        builder.header("X-Ward-App", appId)
-        if (path == "/v1/sessions:refresh" || path == "/v1/sessions:logout") {
-            credential?.takeIf { it.usable }?.let { builder.header("Cookie", "$cookieName=${it.token}") }
-        }
-
-//#end
         idempotencyKey?.let {
             require(it.isNotBlank()) { "Idempotency key required" }
             builder.header("Idempotency-Key", it)
@@ -135,9 +112,6 @@ internal class ServiceHttp(
         }
         val request = builder.url(target.build()).method(method, body).build()
         return (if (transfer) files else transport).execute(request, waitMs) { response, data ->
-//#if appId
-            if (path.startsWith("/v1/sessions:")) acceptCookie(response)
-//#end
             when {
                 response.code == 304 && previous != null -> previous
                 !response.isSuccessful -> throw response.failure(data)
