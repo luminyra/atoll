@@ -418,9 +418,9 @@ func TestPreviews(t *testing.T) {
 			if string(b) != `{"port":3000,"ttl_seconds":60}` {
 				t.Errorf("%s", b)
 			}
-			write(w, 200, `{"id":"p","port":3000,"url":"https://p.preview.example/","expires_at":"2030-01-01T00:00:00Z"}`)
+			write(w, 200, `{"id":"p","port":3000,"mode":"standalone","url":"https://p.preview.example/","expires_at":"2030-01-01T00:00:00Z"}`)
 		case "GET /v1/leases/s1/previews":
-			write(w, 200, `{"previews":[{"id":"p","port":3000}]}`)
+			write(w, 200, `{"mode":"standalone","previews":[{"id":"p","port":3000}]}`)
 		case "DELETE /v1/leases/s1/previews/p":
 			w.WriteHeader(204)
 		default:
@@ -428,17 +428,40 @@ func TestPreviews(t *testing.T) {
 		}
 	})
 	s := c.Sandbox("s1")
-	if p, err := s.Preview(t.Context(), 3000, time.Minute); err != nil || p.ID != "p" || p.URL == "" || p.ExpiresAt.Year() != 2030 {
+	if p, err := s.Preview(t.Context(), 3000, time.Minute); err != nil || p.ID != "p" || p.Mode != "standalone" || p.URL == "" || p.ExpiresAt.Year() != 2030 {
 		t.Errorf("%+v %v", p, err)
 	}
 	// A link that got lost is not made again.
 	if _, err := s.Preview(t.Context(), 3000, 0); err == nil || calls.Load() != 2 {
 		t.Errorf("%d calls, %v", calls.Load(), err)
 	}
-	if l, err := s.Previews(t.Context()); err != nil || len(l) != 1 || l[0].Port != 3000 {
+	if l, err := s.Previews(t.Context()); err != nil || len(l) != 1 || l[0].Port != 3000 || l[0].Mode != "standalone" {
 		t.Error(l, err)
 	}
 	if err := s.ClosePreview(t.Context(), "p"); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestEmptyPreviewMode(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		write(w, 200, `{"mode":"disabled","previews":[]}`)
+	})
+	list, err := c.Sandbox("s1").ListPreviews(t.Context())
+	if err != nil || list.Mode != "disabled" || len(list.Previews) != 0 {
+		t.Fatal(list, err)
+	}
+}
+
+func TestTemplateCredentials(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		write(w, 200, `{"templates":[{"credentials":[{"header":"X-Proxy-Token","scheme":"bearer"}]}]}`)
+	})
+	templates, err := c.Templates(t.Context())
+	if err != nil || len(templates) != 1 || len(templates[0].Credentials) != 1 {
+		t.Fatal(templates, err)
+	}
+	if got := templates[0].Credentials[0]; got.Header != "X-Proxy-Token" || got.Scheme != "bearer" {
+		t.Fatal(got)
 	}
 }

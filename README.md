@@ -6,6 +6,10 @@ Short-lived sandboxes for the people and agents of your [Ward](https://github.co
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/atoll/cover.webp" alt="A red sailboat enters a turquoise lagoon through a gap in the reef." width="640"></p>
 
+**Client SDKs** · [TypeScript](clients/typescript) · [Swift](clients/apple) · [Kotlin](clients/android)
+
+Use these clients for user sandboxes, commands and files. Keep application secrets on the backend with the [Go SDK](sdk).
+
 > **For code of people you trust.** Docker containers share the kernel of their machine. CubeSandbox uses guest kernels and has its own deployment checks. atoll does not support code of external users, and does not start until its configuration says `users = "internal"`. Run it on a Linux machine with nothing else on it, as [deploy/README.md](deploy/README.md) describes. The whole of it has not run on Linux yet: go through the checklist there before you go live.
 
 ## Choose a backend

@@ -21,7 +21,7 @@ import atoll "github.com/luminyra/atoll/sdk"
 | Run a command, or get one again by its ID | `Sandbox.Start`, `Sandbox.Command` |
 | Follow it | `Command.Stream`, a reader of its output; `Command.Wait`, `Command.Result`, `Command.Cancel` |
 | Move files | `Sandbox.Upload`, `Download`, `Files`, `RealPath`, `Remove` |
-| Open what a program there serves | `Sandbox.Preview` returns a link for a browser; `Previews`, `ClosePreview` |
+| Open what a program there serves | `Sandbox.Preview` returns a link for a browser. Use `ListPreviews` for the edge mode and list, `Previews` for just the list and `ClosePreview` to revoke a link. |
 | Tell errors apart | `errors.Is` with `ErrLimit`, `ErrStale`, `ErrDenied`, `ErrNotFound`, `ErrInvalid`, `ErrUnauthenticated`, `ErrUnavailable` |
 
 Calls are repeated for a minute, `Config.Retry`, while atoll does not answer. Creations and starts carry an idempotency key, so a repeated one does nothing twice. Give `Order.Key` or `Run.Key` to repeat one from another process, after a crash of yours. A `Create` that is canceled stops its sandbox, but not with an `Order.Key`, since another process may use that sandbox. Uploads are not repeated. Atoll streams to a private staging directory beside the destination and atomically replaces the file after the complete transfer. Readers see either complete version. An interrupted or oversized transfer keeps the previous contents. If the reply to the final rename is lost, download the file to determine the outcome. Older servers without atomic upload support may leave a partial file after interruption.
@@ -29,6 +29,10 @@ Calls are repeated for a minute, `Config.Retry`, while atoll does not answer. Cr
 A command goes on when its client does not. Keep the IDs of the sandbox and the command, and the position in the output, to pick it up again.
 
 Never put secrets into the environment, commands or files of a sandbox: whatever runs there can read them.
+
+`Client.Templates` reports the matching rules and the injected `Credential.Header` and `Credential.Scheme`. An empty header means Authorization. An empty scheme uses the whole configured value. Secret values stay on the server.
+
+`Preview.Mode` and `PreviewList.Mode` report `integrated`, `standalone` or `disabled`, or an empty string with older servers. `ListPreviews` retains the mode even for an empty list. Only creation returns a URL. Keep it private, as anyone holding it can open the preview until it expires.
 
 ## List active leases
 

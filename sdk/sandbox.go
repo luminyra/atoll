@@ -36,6 +36,10 @@ type Credential struct {
 	Host    string   `json:"host"`
 	Methods []string `json:"methods"`
 	Paths   []string `json:"paths"`
+	// Header defaults to Authorization. Scheme is basic, bearer or empty for
+	// a whole header value. The secret itself stays outside the sandbox.
+	Header string `json:"header"`
+	Scheme string `json:"scheme"`
 }
 
 // Templates returns the templates that the caller may use.
