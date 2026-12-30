@@ -18,7 +18,7 @@ import (
 	keeltools "github.com/luminyra/keel/tools"
 	"github.com/luminyra/keel/tools/search"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 type globTool struct{ f *finder }

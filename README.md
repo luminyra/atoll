@@ -44,7 +44,7 @@ The [offline template](deploy/template-offline.toml) uses a pinned Alpine image 
 The [SDK](sdk/go) needs the standard library alone:
 
 ```go
-import atoll "github.com/luminyra/atoll/sdk"
+import atoll "github.com/luminyra/atoll/sdk/go"
 
 client, err := atoll.New(atoll.Config{URL: "https://atoll.internal", Token: machine.Token})
 box, err := client.Create(ctx, atoll.Order{Template: "python"})

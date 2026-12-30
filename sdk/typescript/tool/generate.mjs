@@ -1,18 +1,18 @@
 // Generates the TypeScript, Swift and Kotlin clients of a service from its
-// protobuf contracts, or from clients/openapi.json where it has none for its
-// user API (openapi.mjs). clients/rpc.json lists the reviewed user-facing methods
+// protobuf contracts, or from sdk/contract/openapi.json where it has none for its
+// user API (openapi.mjs). sdk/contract/rpc.json lists the reviewed user-facing methods
 // and everything else that is specific to the service: backend and operator
 // RPCs never enter a client.
 //
 // It also writes the HTTP runtime from runtime/, so that no service keeps a
-// variant of its own. Everything else in the clients is written by hand.
+// variant of its own. Everything else in the SDKs is written by hand.
 //
-// Every service has the same copy in sdk/typescript/tool. Edit clients/ in
+// Every service has the same copy in sdk/typescript/tool. Edit sdk/ in
 // github.com/luminyra/.github and copy it over: CI compares the two.
 //
 //   node tool/generate.mjs [--check] [typescript|swift|kotlin ...]
 //
-// Without a language it takes every target of rpc.json.
+// Without a language it takes every target in sdk/contract/rpc.json.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -22,11 +22,11 @@ function findServiceRoot(start) {
   let directory = dirname(fileURLToPath(start))
   for (let index = 0; index < 8; index += 1) {
     const hasRPCContract =
-      existsSync(resolve(directory, 'clients/rpc.json')) &&
+      existsSync(resolve(directory, 'sdk/contract/rpc.json')) &&
       existsSync(resolve(directory, 'api/proto'))
     const hasOpenAPIContract =
-      existsSync(resolve(directory, 'clients/rpc.json')) &&
-      existsSync(resolve(directory, 'clients/openapi.json'))
+      existsSync(resolve(directory, 'sdk/contract/rpc.json')) &&
+      existsSync(resolve(directory, 'sdk/contract/openapi.json'))
     if (hasRPCContract || hasOpenAPIContract) {
       return pathToFileURL(directory + '/')
     }
@@ -36,14 +36,14 @@ function findServiceRoot(start) {
 }
 
 const serviceRoot = findServiceRoot(import.meta.url)
-const clients = new URL('clients/', serviceRoot)
+const contract = new URL('sdk/contract/', serviceRoot)
 // SDK_OUTPUT_DIR stages generated files without changing contract or runtime inputs.
 // Direct generation writes into the service-owned sdk/ directory.
 const outputRoot = process.env.SDK_OUTPUT_DIR
   ? pathToFileURL(resolve(process.cwd(), process.env.SDK_OUTPUT_DIR) + '/')
   : new URL('sdk/', serviceRoot)
 const protos = new URL('api/proto/', serviceRoot)
-const spec = JSON.parse(readFileSync(new URL('rpc.json', clients), 'utf8'))
+const spec = JSON.parse(readFileSync(new URL('rpc.json', contract), 'utf8'))
 const { client, appId = false, context = false, services, required = {}, omit = {}, only = {}, pushes } = spec
 // Clients without protobuf contracts do not install it.
 const pb = services && (await import('protobufjs')).default
@@ -588,7 +588,7 @@ function kotlinPushes() {
 // ---- Command line ----
 
 const generators = services ? { typescript, swift, kotlin }
-  : openapi(spec, clients, { swiftName, kotlinName, swiftEnum, kotlinEnum })
+  : openapi(spec, contract, { swiftName, kotlinName, swiftEnum, kotlinEnum })
 const swiftDir = 'swift/Sources/Luminyra' + client + '/'
 const runtimes = {
   typescript: () => ({ 'typescript/src/http.ts': runtime('http.ts') }),

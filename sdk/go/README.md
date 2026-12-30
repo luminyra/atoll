@@ -3,11 +3,11 @@
 The Go SDK of [atoll](https://github.com/luminyra/atoll): sandboxes, their commands and their files. It needs the standard library alone.
 
 ```sh
-go get github.com/luminyra/atoll/sdk@latest
+go get github.com/luminyra/atoll/sdk/go@latest
 ```
 
 ```go
-import atoll "github.com/luminyra/atoll/sdk"
+import atoll "github.com/luminyra/atoll/sdk/go"
 ```
 
 | To | Use |

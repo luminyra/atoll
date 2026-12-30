@@ -1,9 +1,9 @@
-// Package clients checks clients/openapi.json against the handlers and types of
+// Package contract checks sdk/contract/openapi.json against the handlers and types of
 // the service. The clients are generated from it, and Go code does not use it.
 //
 // Every service with such a contract has the same copy of this file. Edit
-// clients/ in github.com/luminyra/.github and copy it over: CI compares them.
-package clients
+// sdk/ in github.com/luminyra/.github and copy it over: CI compares them.
+package contract
 
 import (
 	"encoding/json"
@@ -71,7 +71,7 @@ func TestContract(t *testing.T) {
 	source := &sources{t: t, packages: map[string]*goPackage{}}
 	handlers := map[string]bool{}
 	for _, dir := range c.Handlers {
-		maps.Copy(handlers, source.dir(filepath.Join("..", dir)).words)
+		maps.Copy(handlers, source.dir(filepath.Join("..", "..", dir)).words)
 	}
 	// Types without a Go type of their own are checked by their field names.
 	named := func(in schema, where string) {

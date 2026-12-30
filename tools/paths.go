@@ -9,7 +9,7 @@ import (
 
 	"github.com/luminyra/keel"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 // scopeTimeout bounds how long the scope of a call may take: rules are

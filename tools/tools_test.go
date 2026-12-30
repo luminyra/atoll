@@ -24,7 +24,7 @@ import (
 	"github.com/luminyra/keel/keeltest"
 	"github.com/luminyra/loom"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 // box is an atoll with one sandbox: a directory of this machine, whose

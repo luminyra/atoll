@@ -24,7 +24,7 @@ import (
 	"github.com/luminyra/keel"
 	"github.com/luminyra/loom"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 // Options configure the tools.

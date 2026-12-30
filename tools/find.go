@@ -15,7 +15,7 @@ import (
 	"github.com/luminyra/keel"
 	"github.com/luminyra/keel/tools/search"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 const (

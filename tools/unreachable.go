@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 var errUnreachable = errors.New("the sandbox service is not available right now; the call may not have taken effect. Try again later, and tell the user if it goes on")

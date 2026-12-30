@@ -61,8 +61,8 @@ the final command state. Stopping a lease is a separate explicit operation.
 
 ## Contract
 
-[clients/openapi.json](../../clients/openapi.json) describes the user API, and a Go test compares it
+[sdk/contract/openapi.json](../../sdk/contract/openapi.json) describes the user API, and a Go test compares it
 with the handlers. `npm run generate` writes the methods and types and the HTTP code of all three
-clients from it. Names that differ between the languages are in [clients/rpc.json](../../clients/rpc.json).
+clients from it. Names that differ between the languages are in [sdk/contract/rpc.json](../../sdk/contract/rpc.json).
 The [generator](tool/generate.mjs) is the same in every service. Change it in
-[luminyra/.github](https://github.com/luminyra/.github/tree/main/clients) and run `sync.sh` there.
+[luminyra/.github](https://github.com/luminyra/.github/tree/main/sdk) and run `sync.sh` there.

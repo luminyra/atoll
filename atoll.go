@@ -29,7 +29,7 @@ import (
 	"github.com/luminyra/tick"
 	"github.com/luminyra/wake"
 	"github.com/luminyra/ward/authz"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 	"github.com/luminyra/writ"
 )
 

@@ -3,7 +3,7 @@
 //
 // The package is named atoll and its path ends in sdk, so import it by name:
 //
-//	import atoll "github.com/luminyra/atoll/sdk"
+//	import atoll "github.com/luminyra/atoll/sdk/go"
 //
 // Calls are repeated for a while when atoll does not answer, so that a
 // restart of it goes unnoticed. That is safe: atoll knows a creation and the

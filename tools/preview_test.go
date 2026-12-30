@@ -16,7 +16,7 @@ import (
 	"github.com/luminyra/keel/keeltest"
 	"github.com/luminyra/loom"
 
-	atoll "github.com/luminyra/atoll/sdk"
+	atoll "github.com/luminyra/atoll/sdk/go"
 )
 
 func TestReadImages(t *testing.T) {
