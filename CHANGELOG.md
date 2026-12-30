@@ -16,6 +16,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - clients: `waitForLease` in Swift waits through `queued`, as the other languages do. It returned at once for a lease that had to wait for a machine.
 - clients: Kotlin refuses an enrollment key with a service prefix, such as `berth_enroll_`, as TypeScript and Swift do.
 
+## [sdk 0.4.0] - 2026-12-31
+
+Released as `sdk/v0.4.0`.
+
+### Added
+
+- sdk: `Sandbox.ListPreviews` returns the open previews with the mode of the preview edge, also when there are none, and `Preview.Mode` has it too.
+- sdk: `Credential.Header` and `Credential.Scheme` tell how a template's credential is sent.
+
 ## [0.15.0] - 2026-12-30
 
 Released as `v0.15.0`.

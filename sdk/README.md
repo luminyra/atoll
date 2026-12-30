@@ -36,7 +36,7 @@ Never put secrets into the environment, commands or files of a sandbox: whatever
 
 ## List active leases
 
-This method is unreleased. With SDK v0.2.0, call `GET /v1/leases?active=true`
+This method needs SDK v0.3.0 or later. With SDK v0.2.0, call `GET /v1/leases?active=true`
 and check for `active_only: true` in the JSON response.
 
 With an authenticated client, this returns queued, starting, running or stopping
