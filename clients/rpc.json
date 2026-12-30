@@ -1,0 +1,5 @@
+{
+  "client": "Atoll",
+  "targets": ["typescript", "swift", "kotlin"],
+  "names": {"kotlin": {"Path": "AtollRealPath", "Offer.public": "isPublic"}}
+}

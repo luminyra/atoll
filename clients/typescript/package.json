@@ -14,8 +14,10 @@
     }
   },
   "scripts": {
+    "generate": "node tool/generate.mjs",
+    "check:clients": "node tool/generate.mjs --check typescript",
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && tsc -p test/tsconfig.json && node --test test/*.test.mjs",
+    "test": "npm run check:clients && npm run build && tsc -p test/tsconfig.json && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },
   "devDependencies": {

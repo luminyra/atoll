@@ -30,7 +30,7 @@ extension AtollClient {
                 try Task.checkCancellation()
                 let result = try await lease(id: id, wait: "30s")
                 guard result.id == id else { throw Atoll.ClientError.invalidResponse }
-                if !["starting", "pending"].contains(result.state) { return result }
+                if !["queued", "starting"].contains(result.state) { return result }
                 try await Task.sleep(for: .milliseconds(100))
             }
         }

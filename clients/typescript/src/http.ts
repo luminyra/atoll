@@ -1,15 +1,17 @@
+// Shared by every Luminyra client and written by tool/generate.mjs. Do not edit here.
 export interface HttpOptions {
   baseUrl: string
   /** Supply the current user's short-lived access token. Never use a service key. */
   accessToken?: string | (() => string | Promise<string>)
   fetch?: typeof fetch
+  /** Limit for one request in milliseconds, 30 seconds by default. Zero disables it. Long polls add their wait. */
+  timeoutMs?: number
 }
 
 // Catch common credential mix-ups before the browser can send them.
 // Only the server can verify the signature and identity of a user token.
-async function userToken(source: HttpOptions['accessToken']): Promise<string | undefined> {
-  const token = typeof source === 'function' ? await source() : source
-  if (token && (typeof token !== 'string' || /\s|^(?:(?:[a-z][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)/i.test(token))) {
+export function userToken(token: string | undefined): string | undefined {
+  if (token && (typeof token !== 'string' || /\s|^(?:(?:[a-z0-9][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)/i.test(token))) {
     throw new TypeError('Expected a user access token')
   }
   return token
@@ -17,8 +19,17 @@ async function userToken(source: HttpOptions['accessToken']): Promise<string | u
 
 interface Options {
   signal?: AbortSignal
+  auth?: 'public' | 'user' | 'optional'
+  wardApp?: string
   idempotencyKey?: string
+  ifNoneMatch?: string
+  headers?: Record<string, string>
+  /** Query parameters beside a body. */
   query?: Record<string, string>
+  /** How long the server may hold the request, on top of the limit. */
+  waitMs?: number
+  /** A file, whose size decides how long it takes. It has no limit but the caller's signal. */
+  transfer?: boolean
 }
 
 export class HttpError extends Error {
@@ -66,29 +77,46 @@ function failure(response: Response, body: unknown): HttpError {
 export class Http {
   readonly #base: URL
   readonly #options: HttpOptions
+  readonly #refused: readonly string[]
+  readonly #timeout: number
 
-  constructor(options: HttpOptions) {
+  /** Refused fields are for backends only. The types omit them, but JavaScript callers may still pass them. */
+  constructor(options: HttpOptions, refused: readonly string[] = []) {
     this.#base = serviceUrl(options.baseUrl)
     this.#options = options
+    this.#refused = refused
+    this.#timeout = options.timeoutMs ?? 30_000
+    if (!Number.isInteger(this.#timeout) || this.#timeout < 0) throw new RangeError('Invalid request timeout')
   }
 
-  #endpoint(path: string): URL {
+  endpoint(path: string): URL {
     if (!path.startsWith('/') || /[?#\\]/.test(path)) throw new TypeError('Invalid endpoint')
     const url = new URL(this.#base)
     url.pathname = url.pathname.replace(/\/+$/, '') + path
     return url
   }
 
-  async raw(method: string, path: string, input: object = {}, options: Options = {}): Promise<Response> {
-    const url = this.#endpoint(path)
+  async #send<T>(method: string, path: string, input: object, options: Options, read: (response: Response) => Promise<T>): Promise<T> {
+    for (const key of this.#refused) {
+      if (key in input) throw new TypeError('Server-only field: ' + key)
+    }
+    const url = this.endpoint(path)
     for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, value)
-    const headers = new Headers()
-    headers.set('Accept', 'application/json')
-    const { signal } = options
-    const token = await userToken(this.#options.accessToken)
-    if (token) headers.set('Authorization', 'Bearer ' + token)
-    else throw new HttpError(401, 'UNAUTHENTICATED', 'User token required')
+    const headers = new Headers(options.headers)
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+    const { auth = 'user', wardApp, signal } = options
+    if (auth !== 'public') {
+      const source = this.#options.accessToken
+      const token = userToken(typeof source === 'function' ? await source() : source)
+      if (token) headers.set('Authorization', 'Bearer ' + token)
+      else if (auth === 'user') throw new HttpError(401, 'UNAUTHENTICATED', 'User token required')
+    }
+    if (wardApp !== undefined) {
+      if (!wardApp.trim()) throw new TypeError('Ward app ID required')
+      headers.set('X-Ward-App', wardApp)
+    }
     if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey)
+    if (options.ifNoneMatch) headers.set('If-None-Match', options.ifNoneMatch)
 
     let body: BodyInit | undefined
     if (method === 'GET' || method === 'DELETE') {
@@ -108,28 +136,47 @@ export class Http {
       body = JSON.stringify(input)
     }
 
-    const send = this.#options.fetch ?? globalThis.fetch
-    const response = await send(url.href, {
-      method, headers, body, signal, redirect: 'error', credentials: 'omit',
-    })
-    if (response.ok) return response
-    let problem: unknown
+    // Abort for the caller's signal or the limit, whichever comes first, while the body is read too.
+    signal?.throwIfAborted()
+    const controller = new AbortController()
+    const stop = () => controller.abort(signal!.reason)
+    signal?.addEventListener('abort', stop, { once: true })
+    const limit = !options.transfer && this.#timeout && Math.min(2147483647, this.#timeout + (options.waitMs ?? 0))
+    const timer = limit ? setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), limit) : undefined
     try {
-      problem = await response.json()
-    } catch {
-      // An upstream proxy may have answered in plain text.
+      const send = this.#options.fetch ?? globalThis.fetch
+      const response = await send(url.href, {
+        method, headers, body, signal: controller.signal, redirect: 'error',
+        credentials: wardApp && auth === 'public' ? 'include' : 'omit',
+      })
+      if (response.ok || (response.status === 304 && options.ifNoneMatch)) return await read(response)
+      let problem: unknown
+      try {
+        problem = await response.json()
+      } catch {
+        // An upstream proxy may have answered in plain text.
+        controller.signal.throwIfAborted()
+      }
+      throw failure(response, problem)
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
     }
-    throw failure(response, problem)
   }
 
-  async request<T>(method: string, path: string, input: object = {}, options: Options = {}): Promise<T> {
-    const response = await this.raw(method, path, input, options)
-    const raw = await response.text()
-    if (!raw) return undefined as T
-    try {
-      return JSON.parse(raw) as T
-    } catch {
-      throw new HttpError(response.status, 'INVALID_JSON', 'Invalid JSON response')
-    }
+  bytes(method: string, path: string, input: object = {}, options: Options = {}): Promise<Uint8Array<ArrayBuffer>> {
+    return this.#send(method, path, input, options, async response => new Uint8Array(await response.arrayBuffer()))
+  }
+
+  request<T>(method: string, path: string, input: object = {}, options: Options = {}): Promise<T> {
+    return this.#send(method, path, input, options, async response => {
+      const raw = await response.text()
+      if (!raw) return undefined as T
+      try {
+        return JSON.parse(raw) as T
+      } catch {
+        throw new HttpError(response.status, 'INVALID_JSON', 'Invalid JSON response')
+      }
+    })
   }
 }

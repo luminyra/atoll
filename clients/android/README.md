@@ -47,10 +47,10 @@ suspend fun example(endpoint: String, token: suspend () -> String?, lease: Strin
 }
 ```
 
-Reuse a stable idempotency key for retries of `createLease` or `start`. Decode `data` from Base64, advance to the returned `cursor` and stop when `done` is true. The default 45-second read timeout allows for a 30-second long poll.
+Reuse a stable idempotency key for retries of `createLease` or `start`. Decode `data` from Base64, advance to the returned `cursor` and stop when `done` is true.
 `upload` and `download` use raw bytes. Keep preview URLs secret, close unused previews and stop the lease when done.
 
-Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries.
+Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries. A request takes at most 30 seconds, plus the wait of a long poll, and file transfers any time. An `OkHttpClient` with a call timeout of its own keeps it.
 
 ## Waiting and streaming
 
@@ -64,6 +64,18 @@ client.outputFlow(id, cid, savedCursor).collect { chunk ->
 ```
 
 Collect within a lifecycle scope or `withTimeout`. Each collection long polls from the given byte cursor. Chunks contain decoded binary output, which may split a UTF-8 character. Store a cursor per lease and command after consuming its bytes. Handle an empty final chunk and resume from the last saved cursor after an interruption. Stopping collection never kills a command.
+
+## Contract
+
+The [AtollClient](src/main/kotlin/dev/luminyra/atoll/AtollClient.kt) and models are generated from the [contract](../openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
+
+```sh
+cd clients/typescript
+npm ci
+npm run generate
+```
+
+Gradle uses the checked-in sources directly and does not require Node.js.
 
 ## Tests
 

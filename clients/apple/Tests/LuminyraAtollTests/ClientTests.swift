@@ -22,7 +22,7 @@ private let base = URL(string: "https://gateway.test/api/")!
     #expect(throws: Atoll.ClientError.self) {
         _ = try AtollClient(baseURL: URL(string: "http://example.test/")!, accessToken: { nil })
     }
-    for token in ["", "sk_x", "till_sk_x", "ward_sk_x", "parley_sk_x", "Bearer bad", "x\r\ny"] {
+    for token in ["", "sk_x", "till_sk_x", "ward_sk_x", "parley_sk_x", "berth_enroll_x", "my-app_enroll_x", "Bearer bad", "x\r\ny"] {
         let client = try AtollClient(baseURL: base, accessToken: { token }, transport: { _ in
             Issue.record("Unexpected network call")
             throw CancellationError()
@@ -81,4 +81,36 @@ private let base = URL(string: "https://gateway.test/api/")!
     })
     let command = try await client.cancel(id: "l", cid: "c")
     #expect(command.state == "canceled")
+}
+
+private actor States {
+    private var remaining: [String]
+    init(_ states: [String]) { remaining = states }
+    var left: Int { remaining.count }
+    func next() -> String { remaining.removeFirst() }
+}
+
+@Test func waitForLeasePassesThroughQueuedAndStarting() async throws {
+    let states = States(["queued", "queued", "starting", "running"])
+    let client = try AtollClient(baseURL: base, accessToken: { "user" }, transport: { request in
+        #expect(request.httpMethod == "GET")
+        let lease = """
+        {"id":"l","template":"t","version":1,"state":"\(await states.next())","cpu":1,"memory_mib":1,
+         "created_at":"now","expires_at":"later","max_expires_at":"later"}
+        """
+        return (Data(lease.utf8), HTTPURLResponse(url: base, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    })
+    let lease = try await client.waitForLease(id: "l", timeout: .seconds(10))
+    #expect(lease.state == "running")
+    #expect(await states.left == 0)
+}
+
+@Test func longPollsGetTheirWaitOnTopOfTheLimit() async throws {
+    let client = try AtollClient(baseURL: base, accessToken: { "user" }, transport: { request in
+        #expect(request.timeoutInterval == (request.url?.query == "wait=30s" ? 60 : 30))
+        let payload = #"{"id":"c","state":"running","timeout_seconds":15,"created_at":"t"}"#
+        return (Data(payload.utf8), HTTPURLResponse(url: base, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    })
+    _ = try await client.command(id: "l", cid: "c")
+    _ = try await client.command(id: "l", cid: "c", wait: "30s")
 }

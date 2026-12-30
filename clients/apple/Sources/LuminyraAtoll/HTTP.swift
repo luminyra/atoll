@@ -1,3 +1,4 @@
+// Shared by every Luminyra client and written by clients/typescript/tool/generate.mjs. Do not edit here.
 import Foundation
 import CoreFoundation
 #if canImport(FoundationNetworking)
@@ -63,16 +64,17 @@ public struct AtollClient: Sendable {
 
     func request<Value: Decodable>(
         _ method: String, _ path: String, _ input: some Encodable & Sendable = Empty(),
-        excluding keys: Set<String> = [], auth: Auth = .user, headers: [String: String] = [:]
+        excluding keys: Set<String> = [], auth: Auth = .user, headers: [String: String] = [:],
+        wait: TimeInterval = 0
     ) async throws -> Value {
-        let (data, _) = try await raw(method, path, input, excluding: keys, auth: auth, headers: headers)
+        let (data, _) = try await raw(method, path, input, excluding: keys, auth: auth, headers: headers, wait: wait)
         return try JSONDecoder().decode(Value.self, from: data.isEmpty ? Data("{}".utf8) : data)
     }
 
     func raw(
         _ method: String, _ path: String, _ input: some Encodable & Sendable = Empty(),
         excluding keys: Set<String> = [], auth: Auth = .user, headers: [String: String] = [:],
-        bytes: Data? = nil
+        bytes: Data? = nil, wait: TimeInterval = 0
     ) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         var url = try endpoint(path)
@@ -99,6 +101,7 @@ public struct AtollClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
+        request.timeoutInterval = requestTimeout + wait
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (name, value) in headers {
             try validateHeader(value)
@@ -106,10 +109,7 @@ public struct AtollClient: Sendable {
         }
         if auth != .none {
             if let token = try await accessToken(), !token.isEmpty {
-                guard !token.contains(where: \.isWhitespace),
-                      token.range(of: #"^(?:[a-z0-9]+_)?(?:sk_|rk_|mk_|mo_|enroll_|-----BEGIN)"#, options: [.regularExpression, .caseInsensitive]) == nil
-                else { throw Atoll.ClientError.invalidToken }
-                try validateHeader(token)
+                try validateUserToken(token)
                 request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             } else if auth == .user {
                 throw Atoll.ClientError.invalidToken
@@ -133,6 +133,9 @@ public struct AtollClient: Sendable {
 
 struct Empty: Codable, Sendable {}
 
+/// The same limit as the TypeScript and Kotlin clients. Long polls add their wait.
+private let requestTimeout: TimeInterval = 30
+
 private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -155,6 +158,14 @@ func validateURL(_ url: URL) throws {
     guard let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, url.fragment == nil,
           url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host))
     else { throw Atoll.ClientError.invalidURL }
+}
+
+/// Catches common credential mix-ups before anything is sent.
+func validateUserToken(_ token: String) throws {
+    guard !token.isEmpty, !token.contains(where: \.isWhitespace),
+          token.range(of: #"^(?:(?:[a-z0-9][a-z0-9-]*_)?(?:sk|rk|mk|mo|enroll)_|-----BEGIN)"#, options: [.regularExpression, .caseInsensitive]) == nil
+    else { throw Atoll.ClientError.invalidToken }
+    try validateHeader(token)
 }
 
 func validateHeader(_ value: String) throws {

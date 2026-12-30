@@ -19,7 +19,7 @@ class ClientTest {
 
     @Test fun rejectServiceCredentialsBeforeTransport() = runBlocking {
         val client = mock { error("Unexpected transport call") }
-        for (token in listOf("sk_test", "ward_sk_test", "till_sk_test", "parley_sk_test", "mk_bad", "a b")) {
+        for (token in listOf("sk_test", "ward_sk_test", "till_sk_test", "parley_sk_test", "berth_enroll_x", "my-app_enroll_x", "mk_bad", "a b")) {
             val http = ServiceHttp(base, { token }, client)
             assertFailsWith<IllegalArgumentException> { http.request<Unit>("GET", "/test") }
         }
@@ -98,5 +98,20 @@ class ClientTest {
         })
         assertEquals("failed", client.awaitCommand("l", "c").state)
         assertEquals(2, polls)
+    }
+
+    @Test fun limitsRequestsButNotFiles() = runBlocking {
+        val limits = mutableListOf<Long>()
+        fun record(builder: OkHttpClient.Builder) = builder.addInterceptor {
+            limits += it.call().timeout().timeoutNanos() / 1_000_000_000
+            it.request().reply("""{"id":"c","state":"running","timeout_seconds":15,"created_at":"t"}""")
+        }.build()
+        val client = AtollClient(base, { "user" }, record(OkHttpClient.Builder()))
+        client.command("l", "c")
+        client.command("l", "c", "30s")
+        client.upload("l", "/f", byteArrayOf(1))
+        client.download("l", "/f")
+        AtollClient(base, { "user" }, record(OkHttpClient.Builder().callTimeout(java.time.Duration.ofSeconds(5)))).command("l", "c")
+        assertEquals(listOf(30L, 60L, 0L, 0L, 5L), limits)
     }
 }

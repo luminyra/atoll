@@ -50,9 +50,35 @@ test('Atoll file contents are opaque bytes, the full path is a query value', asy
 test('rejects service keys and reports HTTP errors', async () => {
   const options = { baseUrl: 'https://gateway.test',
     fetch: async () => Response.json({ code: 'DENIED' }, { status: 403 }) }
-  for (const accessToken of ['sk_example', 'ward_sk_example', 'till_sk_example', 'parley_sk_example']) {
+  for (const accessToken of ['sk_example', 'ward_sk_example', 'till_sk_example', 'parley_sk_example', 'berth_enroll_example', 'my-app_enroll_example']) {
     await assert.rejects(new AtollClient({ ...options, accessToken }).templates(), TypeError)
   }
   await assert.rejects(new AtollClient({ ...options, accessToken: 'user' }).templates(),
     error => error instanceof HttpError && error.status === 403 && error.code === 'DENIED')
+})
+
+test('limits a request, adds the wait of a long poll and lets files take their time', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stuck = (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  const client = new AtollClient({ baseUrl: 'https://example.test', accessToken: 'user', fetch: stuck })
+  const failed = []
+  const start = (name, call) => call.catch(error => failed.push([name, error.name]))
+  start('read', client.lease('l'))
+  start('poll', client.lease('l', '30s'))
+  const stop = new AbortController()
+  start('file', client.download('l', '/f', stop.signal))
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  await settle()
+  t.mock.timers.tick(30_000)
+  await settle()
+  assert.deepEqual(failed, [['read', 'TimeoutError']])
+  t.mock.timers.tick(30_000)
+  await settle()
+  assert.deepEqual(failed.slice(1), [['poll', 'TimeoutError']])
+  t.mock.timers.tick(3_600_000)
+  await settle()
+  assert.equal(failed.length, 2)
+  stop.abort()
+  await settle()
+  assert.deepEqual(failed.slice(2), [['file', 'AbortError']])
 })

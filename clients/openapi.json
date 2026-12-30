@@ -1,0 +1,468 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Luminyra Atoll for signed-in users",
+    "version": "1",
+    "description": "Tenant API only. Keep the same request key when retrying a lease or command."
+  },
+  "x-handlers": ["internal/port/http"],
+  "paths": {
+    "/v1/templates": {
+      "get": {
+        "operationId": "templates",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Templates"}}}
+          }
+        }
+      }
+    },
+    "/v1/leases": {
+      "post": {
+        "operationId": "createLease",
+        "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {
+          "x-name": "order",
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Order"}}}
+        },
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Lease"}}}}
+        }
+      },
+      "get": {
+        "operationId": "leases",
+        "x-confirms": {"active": "active_only"},
+        "parameters": [{"name": "active", "in": "query", "schema": {"type": "boolean"}}],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Leases"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}": {
+      "get": {
+        "operationId": "lease",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "wait", "in": "query", "schema": {"type": "string", "x-wait-seconds": 30}}
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Lease"}}}}
+        }
+      },
+      "delete": {
+        "operationId": "stop",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"204": {"description": "OK"}}
+      }
+    },
+    "/v1/leases/{id}/stats": {
+      "get": {
+        "operationId": "stats",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stats"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}/extend": {
+      "post": {
+        "operationId": "extend",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"type": "object", "required": ["ttl_seconds"], "properties": {"ttl_seconds": {"type": "integer"}}}
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Lease"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}/commands": {
+      "post": {
+        "operationId": "start",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "x-name": "run",
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}
+        },
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Command"}}}}
+        }
+      },
+      "get": {
+        "operationId": "commands",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Commands"}}}
+          }
+        }
+      }
+    },
+    "/v1/leases/{id}/commands/{cid}": {
+      "get": {
+        "operationId": "command",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "cid", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "wait", "in": "query", "schema": {"type": "string", "x-wait-seconds": 30}}
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Command"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}/commands/{cid}/output": {
+      "get": {
+        "operationId": "output",
+        "description": "The data is Base64. Pass the returned cursor to the next call until done.",
+        "x-flat": true,
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "cid", "in": "path", "required": true, "schema": {"type": "string"}},
+          {
+            "name": "query",
+            "in": "query",
+            "style": "form",
+            "explode": true,
+            "schema": {"$ref": "#/components/schemas/OutputQuery"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Output"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}/commands/{cid}/cancel": {
+      "post": {
+        "operationId": "cancel",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "cid", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Command"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}/files": {
+      "put": {
+        "operationId": "upload",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "path", "in": "query", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/octet-stream": {}}},
+        "responses": {"204": {"description": "OK"}}
+      },
+      "get": {
+        "operationId": "download",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "path", "in": "query", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "OK", "content": {"application/octet-stream": {}}}}
+      },
+      "delete": {
+        "operationId": "remove",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "path", "in": "query", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"204": {"description": "OK"}}
+      }
+    },
+    "/v1/leases/{id}/files/list": {
+      "get": {
+        "operationId": "files",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "dir", "in": "query", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Files"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}/files/real": {
+      "get": {
+        "operationId": "realPath",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "path", "in": "query", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Path"}}}}
+        }
+      }
+    },
+    "/v1/leases/{id}/previews": {
+      "post": {
+        "operationId": "openPreview",
+        "description": "The returned URL grants access. Do not log or persist it.",
+        "x-flat": true,
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PreviewRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenPreview"}}}
+          }
+        }
+      },
+      "get": {
+        "operationId": "previews",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Previews"}}}
+          }
+        }
+      }
+    },
+    "/v1/leases/{id}/previews/{pid}": {
+      "delete": {
+        "operationId": "closePreview",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "pid", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"204": {"description": "OK"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Offer": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Offer",
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "cpu",
+          "memory_mib",
+          "default_ttl_seconds",
+          "max_ttl_seconds",
+          "public",
+          "domains",
+          "previews",
+          "credentials"
+        ],
+        "properties": {
+          "name": {"type": "string"},
+          "version": {"type": "integer"},
+          "cpu": {"type": "integer"},
+          "memory_mib": {"type": "integer"},
+          "disk_mib": {"type": "integer"},
+          "default_ttl_seconds": {"type": "integer"},
+          "max_ttl_seconds": {"type": "integer"},
+          "public": {"type": "boolean"},
+          "domains": {"type": "array", "items": {"type": "string"}},
+          "previews": {"type": "boolean"},
+          "credentials": {"type": "array", "items": {"$ref": "#/components/schemas/Credential"}}
+        }
+      },
+      "Credential": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Credential",
+        "type": "object",
+        "required": ["name", "host", "methods", "paths", "header", "scheme"],
+        "properties": {
+          "name": {"type": "string"},
+          "host": {"type": "string"},
+          "methods": {"type": "array", "items": {"type": "string"}},
+          "paths": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "header": {"type": "string"},
+          "scheme": {"type": "string"}
+        }
+      },
+      "Lease": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Lease",
+        "type": "object",
+        "required": ["id", "template", "version", "state", "cpu", "memory_mib", "created_at", "expires_at", "max_expires_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "template": {"type": "string"},
+          "version": {"type": "integer"},
+          "state": {"type": "string"},
+          "end_reason": {"type": "string"},
+          "cpu": {"type": "integer"},
+          "memory_mib": {"type": "integer"},
+          "disk_mib": {"type": "integer"},
+          "created_at": {"type": "string"},
+          "started_at": {"type": "string"},
+          "ended_at": {"type": "string"},
+          "expires_at": {"type": "string"},
+          "max_expires_at": {"type": "string"}
+        }
+      },
+      "Order": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Order",
+        "type": "object",
+        "required": ["template"],
+        "properties": {
+          "template": {"type": "string"},
+          "ttl_seconds": {"type": "integer"},
+          "env": {"type": "object", "additionalProperties": {"type": "string"}}
+        }
+      },
+      "Command": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Command",
+        "type": "object",
+        "required": ["id", "state", "timeout_seconds", "created_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "state": {"type": "string"},
+          "reason": {"type": "string"},
+          "exit_code": {"type": "integer"},
+          "timeout_seconds": {"type": "integer"},
+          "created_at": {"type": "string"},
+          "started_at": {"type": "string"},
+          "finished_at": {"type": "string"}
+        }
+      },
+      "Run": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Run",
+        "type": "object",
+        "required": ["command"],
+        "properties": {
+          "command": {"type": "string"},
+          "dir": {"type": "string"},
+          "env": {"type": "object", "additionalProperties": {"type": "string"}},
+          "timeout_seconds": {"type": "integer"}
+        }
+      },
+      "Output": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Output",
+        "type": "object",
+        "required": ["data", "cursor", "done"],
+        "properties": {
+          "data": {"type": ["string", "null"], "contentEncoding": "base64"},
+          "cursor": {"type": "integer"},
+          "done": {"type": "boolean"}
+        }
+      },
+      "File": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.File",
+        "type": "object",
+        "required": ["path", "dir", "size", "modified_at"],
+        "properties": {
+          "path": {"type": "string"},
+          "dir": {"type": "boolean"},
+          "size": {"type": "integer"},
+          "modified_at": {"type": "string"}
+        }
+      },
+      "Stats": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Stats",
+        "type": "object",
+        "required": ["at", "cpu", "cpuLimit", "memory", "memoryLimit", "pids", "readBytes", "writeBytes"],
+        "properties": {
+          "at": {"type": "string"},
+          "cpu": {"type": ["number", "null"]},
+          "cpuLimit": {"type": "number"},
+          "memory": {"type": "integer"},
+          "memoryLimit": {"type": "integer"},
+          "pids": {"type": "integer"},
+          "readBytes": {"type": "integer"},
+          "writeBytes": {"type": "integer"}
+        }
+      },
+      "Preview": {
+        "x-go": "github.com/luminyra/atoll/internal/domain/sandbox.Preview",
+        "type": "object",
+        "required": ["id", "port", "created_at", "expires_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "port": {"type": "integer"},
+          "url": {"type": "string"},
+          "created_at": {"type": "string"},
+          "expires_at": {"type": "string"}
+        }
+      },
+      "Templates": {
+        "type": "object",
+        "required": ["templates"],
+        "properties": {
+          "templates": {"type": "array", "items": {"$ref": "#/components/schemas/Offer"}}
+        }
+      },
+      "Leases": {
+        "type": "object",
+        "required": ["leases"],
+        "properties": {
+          "leases": {"type": "array", "items": {"$ref": "#/components/schemas/Lease"}},
+          "active_only": {"type": "boolean"}
+        }
+      },
+      "Commands": {
+        "type": "object",
+        "required": ["commands"],
+        "properties": {
+          "commands": {"type": "array", "items": {"$ref": "#/components/schemas/Command"}}
+        }
+      },
+      "Files": {
+        "type": "object",
+        "required": ["files"],
+        "properties": {
+          "files": {"type": "array", "items": {"$ref": "#/components/schemas/File"}}
+        }
+      },
+      "Path": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
+      "Previews": {
+        "type": "object",
+        "required": ["mode", "previews"],
+        "properties": {
+          "mode": {"type": "string"},
+          "previews": {"type": "array", "items": {"$ref": "#/components/schemas/Preview"}}
+        }
+      },
+      "OpenPreview": {
+        "type": "object",
+        "required": ["id", "port", "url", "mode", "created_at", "expires_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "port": {"type": "integer"},
+          "url": {"type": "string"},
+          "mode": {"type": "string"},
+          "created_at": {"type": "string"},
+          "expires_at": {"type": "string"}
+        }
+      },
+      "OutputQuery": {
+        "type": "object",
+        "required": ["cursor"],
+        "properties": {
+          "cursor": {"type": "integer", "default": 0},
+          "wait": {"type": "string", "x-wait-seconds": 30}
+        }
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "required": ["port"],
+        "properties": {
+          "port": {"type": "integer", "format": "int32"},
+          "ttl_seconds": {"type": "integer"}
+        }
+      }
+    }
+  }
+}
