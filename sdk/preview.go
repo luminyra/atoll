@@ -11,6 +11,8 @@ import (
 type Preview struct {
 	ID   string `json:"id"`
 	Port int    `json:"port"`
+	// Mode describes the preview edge, as in PreviewList.
+	Mode string `json:"mode"`
 	// URL opens the preview for whoever has it, until it expires: give it to
 	// those who may see it only. Previews does not return it.
 	URL       string    `json:"url"`
@@ -39,9 +41,25 @@ func (s *Sandbox) Preview(ctx context.Context, port int, ttl time.Duration) (Pre
 
 // Previews returns the sandbox's open previews, without their URLs.
 func (s *Sandbox) Previews(ctx context.Context) ([]Preview, error) {
-	var out struct{ Previews []Preview }
-	err := s.c.call(ctx, http.MethodGet, s.path("/previews"), "", nil, &out, 0)
+	out, err := s.ListPreviews(ctx)
 	return out.Previews, err
+}
+
+// PreviewList includes the edge mode even when there are no open previews.
+type PreviewList struct {
+	// Mode is integrated, standalone or disabled. Older servers omit it.
+	Mode     string    `json:"mode"`
+	Previews []Preview `json:"previews"`
+}
+
+// ListPreviews returns the edge mode and open previews without their URLs.
+func (s *Sandbox) ListPreviews(ctx context.Context) (PreviewList, error) {
+	var out PreviewList
+	err := s.c.call(ctx, http.MethodGet, s.path("/previews"), "", nil, &out, 0)
+	for i := range out.Previews {
+		out.Previews[i].Mode = out.Mode
+	}
+	return out, err
 }
 
 // ClosePreview ends a preview, given by its ID. Connections through it end
