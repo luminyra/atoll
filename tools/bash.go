@@ -82,14 +82,7 @@ func (t *bashTool) Scope(call *keel.Call) (keel.Scope, error) {
 	if err := call.Decode(&a); err != nil {
 		return keel.Scope{}, err
 	}
-	commands, err := keeltools.SplitCommands(a.Command)
-	if err != nil {
-		return keel.Scope{}, err
-	}
-	if len(commands) == 0 {
-		commands = []string{strings.TrimSpace(a.Command)}
-	}
-	return keel.Scope{Commands: commands}, nil
+	return keeltools.CommandScope(a.Command)
 }
 
 func (t *bashTool) Run(ctx context.Context, call *keel.Call) (keel.Result, error) {
