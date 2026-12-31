@@ -1,16 +1,16 @@
-# Atoll for Kotlin and Android
+# Atoll for Kotlin, Android and iOS
 
 Manage sandbox leases, commands, streamed output, files and preview ports.
 
 ## Local integration
 
-This standalone Kotlin/JVM library uses JDK 17 and Kotlin 2.5.0. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
+This Kotlin Multiplatform library runs on the JVM, Android 8 (API 26) or newer, and iOS on arm64 devices and simulators. It is built with JDK 17, Kotlin 2.5.0, Ktor 3.6.3 and Android Gradle Plugin 9.5.3, so the build needs the Android SDK, also for a JVM app. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
 
 ```kotlin
 includeBuild("../atoll/sdk/kotlin") { name = "luminyra-atoll" }
 ```
 
-In the application module's `build.gradle.kts`, use the local dependency with Maven Central enabled.
+Keep the name, which tells the SDKs of different services apart. In the module's `build.gradle.kts`, use the local dependency with Google's Maven repository and Maven Central enabled. In a multiplatform module it belongs to `commonMain`.
 
 ```kotlin
 dependencies {
@@ -18,7 +18,7 @@ dependencies {
 }
 ```
 
-For Android, OkHttp 5.5.1 requires compile SDK 37 or newer. We tested the following single-module setup with SDK 37.1. If your root project already selects Kotlin 2.5.0, keep that setting. Otherwise, the `apply false` declaration updates the Kotlin compiler used by Android Gradle Plugin 9.5.3 so it can read the SDK's metadata.
+An Android app needs compile SDK 37 or newer. If its root project already selects Kotlin 2.5.0, keep that setting. Otherwise, the `apply false` declaration updates the Kotlin compiler used by Android Gradle Plugin 9.5.3 so it can read the SDK's metadata.
 
 ```kotlin
 plugins {
@@ -28,7 +28,7 @@ plugins {
 
 android {
     compileSdk { version = release(37) { minorApiLevel = 1 } }
-    defaultConfig { minSdk = 24 }
+    defaultConfig { minSdk = 26 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -50,7 +50,7 @@ suspend fun example(endpoint: String, token: suspend () -> String?, lease: Strin
 Reuse a stable idempotency key for retries of `createLease` or `start`. Decode `data` from Base64, advance to the returned `cursor` and stop when `done` is true.
 `upload` and `download` use raw bytes. Keep preview URLs secret, close unused previews and stop the lease when done.
 
-Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries. A request takes at most 30 seconds, plus the wait of a long poll, and file transfers any time. An `OkHttpClient` with a call timeout of its own keeps it.
+Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures throw `kotlinx.io.IOException`, which is `java.io.IOException` on the JVM and Android. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries. A request takes at most 30 seconds, plus the wait of a long poll, and file transfers any time. Requests go through OkHttp on the JVM and Android and through URLSession on iOS. You can pass a Ktor `HttpClient` of your own, without the `HttpCookies` and `HttpRedirect` plugins. If it has `HttpTimeout`, its limits apply instead.
 
 ## Waiting and streaming
 
@@ -67,7 +67,7 @@ Collect within a lifecycle scope or `withTimeout`. Each collection long polls fr
 
 ## Contract
 
-The [AtollClient](src/main/kotlin/dev/luminyra/atoll/AtollClient.kt) and models are generated from the [contract](../../sdk/contract/openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
+The [AtollClient](src/commonMain/kotlin/dev/luminyra/atoll/AtollClient.kt) and models are generated from the [contract](../../sdk/contract/openapi.json), which a Go test compares with the handlers. After editing it, regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
 
 ```sh
 cd sdk/typescript
@@ -79,4 +79,4 @@ Gradle uses the checked-in sources directly and does not require Node.js.
 
 ## Tests
 
-From the Luminyra workspace root run `tug dev run -C atoll/sdk/kotlin -- gradle test`. Tests use a simulated transport and require no credentials.
+From the Luminyra workspace root run `tug dev run -C atoll/sdk/kotlin -- gradle test`. Tests use a simulated transport and require no credentials. On a Mac, `gradle iosSimulatorArm64Test` runs them on an iOS simulator, and `-Pios.simulator=<name>` on one that has already started.
