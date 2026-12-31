@@ -3,13 +3,10 @@
 Sandbox templates, leases, commands, files, metrics and previews.
 Browser ES modules with TypeScript declarations and no runtime dependencies.
 
-## Install from source
-
-With Node 22 or later, run `npm ci`, `npm test` and `npm pack` in
-`sdk/typescript`. In your application install the resulting archive.
+## Install
 
 ```sh
-npm install /path/to/luminyra-atoll-0.1.0.tgz
+npm install @luminyra/atoll
 ```
 
 ## Usage
