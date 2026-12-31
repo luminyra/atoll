@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	github.com/luminyra/atoll/sdk/go v0.1.0
-	github.com/luminyra/keel v0.7.1
-	github.com/luminyra/loom v0.7.1
+	github.com/luminyra/keel v0.9.0
+	github.com/luminyra/loom v0.8.0
 )
 
 require (

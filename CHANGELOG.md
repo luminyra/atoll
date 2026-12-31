@@ -6,9 +6,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [tools 0.2.0] - 2026-12-31
+
+Released as `tools/v0.2.0`.
+
 ### Changed
 
 - tools: Permission rules see the commands of a Bash call as keel's own Bash tool does. A command line that keel cannot follow in full asks where a rule might cover it.
+
+### Dependencies
+
+- tools: Requires `keel v0.9.0` and `loom v0.8.0`.
 
 ## [sdk/kotlin 0.2.0] - 2026-12-31
 
