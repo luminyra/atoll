@@ -173,6 +173,11 @@ func (s *Service) authenticateCaller(ctx context.Context, token string, online b
 	return c, nil
 }
 
+// Authenticate returns whom token is of, or ErrUnauthenticated.
+func (s *Service) Authenticate(ctx context.Context, token string) (sandbox.Caller, error) {
+	return s.authenticateCaller(ctx, token, false)
+}
+
 // AuthenticateMiddleware returns a writ.Middleware that verifies the input's
 // bearer token (and online builder role when online is true) and stores the
 // Caller in ctx.

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -377,6 +378,16 @@ func (s *Service) svc() *sandboxes.Service {
 
 // Handler serves the tenant API.
 func (s *Service) Handler() http.Handler { return porthttp.Handler(s.svc()) }
+
+// ConsolePath is where ConsoleHandler is served, next to Handler.
+const ConsolePath = porthttp.ConsolePath
+
+// ConsoleHandler serves the operations of Deck's pages as MCP tools, for an AI
+// that works in the name of who signed it in. Each goes through Handler, and
+// logger gets a record of each change.
+func (s *Service) ConsoleHandler(version string, logger *slog.Logger) (http.Handler, error) {
+	return porthttp.ConsoleHandler(s.svc(), version, logger)
+}
 
 // PreviewHandler serves browser previews beneath Config.PreviewURL.
 func (s *Service) PreviewHandler() http.Handler { return porthttp.PreviewHandler(s.svc()) }

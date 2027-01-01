@@ -110,6 +110,14 @@ Creating and extending needs the Ward role `sandbox_builder`, in the app and in 
 - When the backend refuses a creation just as its caller is deleted, the lease ends with `refused`, not `revoked`.
 - If atoll missed the event, such as in an outage longer than Ward keeps its events, `atoll caller delete APP` finds it out: it asks Ward about every user and machine of the app who has active sandboxes or a quota of their own, with the app's key in `ward.secret_keys`, which must only read, `rk_` (atoll does not start with a full one, `sk_`, and `atoll check` asks Ward whether each key is its app's and only reads), and lists those whom Ward deleted. With `-yes` it does what the event would have done; IDs after the app limit it to those. bell, till, coffer and mast share [the rules](https://github.com/luminyra/ward/tree/main/sdk#users-deleted-unheard): whoever Ward gives no clear answer about is left alone, and **do not use `-yes` after Ward was restored from a backup** before you compared the lines. It ends with 0 when all was listed or ended, 1 when somebody was left unsettled, and 2 for a mistake in the arguments or the configuration. `atoll lease stop --actor ID` ends somebody's sandboxes without asking Ward.
 
+### From an AI
+
+`POST /console/mcp`, on the same listener, serves what Deck's pages of atoll and isle do as tools of the [Model Context Protocol](https://modelcontextprotocol.io): templates, the caller's own leases, their previews and stats. Deck's own MCP server calls it, so a proxy in front of atoll must pass this path on.
+
+- It takes the same tokens as the API and answers 401 without one. Each call goes through the API, so roles, quotas and errors are the same, and nothing asks for a confirmation.
+- atoll logs each change with its path, `app.id`, `user.id` and a User-Agent of `mcp` followed by the client's, also without `access_log`. Arguments and results are not logged.
+- Commands and files have no tools: Deck does not offer them. A new route needs a tool in `internal/port/http/console.go`, or a reason to have none, or a test fails.
+
 ## Operate it
 
 [deploy/README.md](deploy/README.md) goes through a deployment, with samples of every file. In short:
@@ -133,7 +141,7 @@ atoll no longer converts a v0.1.0 database, and refuses to start on one. Upgrade
 
 ## Embed it
 
-`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `Job`, `WatchJob`, `DiskJob`, `ReapJob`, `WarmJob` and `Dispatch` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `CallerDeleted` ends the sandboxes of whom Ward deleted. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
+`atoll.New` returns the controller for a program of your own, with any `atoll.Provider`. `Service.Handler` serves the API, `ConsoleHandler` the same [to an AI](#from-an-ai), `Job`, `WatchJob`, `DiskJob`, `ReapJob`, `WarmJob` and `Dispatch` keep it running, and `OpenOperator` is the operators' part. Every use case and transition is a [writ](https://github.com/luminyra/writ) command, which `Config.Layers` wrap. `CallerDeleted` ends the sandboxes of whom Ward deleted. `Attach` and `Record` tie a lease to a worker that connects through a [crew](https://github.com/luminyra/crew) hub.
 
 A provider can implement `isle.StatsProvider` to report workload usage. Atoll
 checks the caller and lease, matches the provider instance to that lease and

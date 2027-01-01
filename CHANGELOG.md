@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `/console/mcp` serves what Deck's pages of atoll and isle do as MCP tools, for an AI that works in the name of who signed it in. Each call goes through the API with their token. Changes are logged with the app, the user and a User-Agent that starts with `mcp`, whatever `access_log` says.
+- `Service.ConsoleHandler` and `ConsolePath`, to serve the same in a program of your own.
+
+### Dependencies
+
+- Requires `dock v0.3.2-0.20270102154130-1453c1c01ab1`.
+
 ## [sdk/typescript 0.1.1] - 2026-12-31
 
 Released as `sdk/typescript/v0.1.1`.

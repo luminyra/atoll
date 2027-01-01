@@ -322,8 +322,15 @@ func newService(c *ioc.Container) (*Service, error) {
 		for _, j := range []tick.Job{s.Job(cfg.Leases.Reconcile), s.WatchJob(cfg.Commands.Watch), s.DiskJob(), s.ReapJob(), s.WarmJob()} {
 			scheduler.Add(oteltick.Job(ins, j))
 		}
+		console, err := s.ConsoleHandler(c.Need[Options]().Version, logger)
+		if err != nil {
+			return err
+		}
+		routes := http.NewServeMux()
+		routes.Handle("/", s.Handler())
+		routes.Handle(atoll.ConsolePath, console)
 		// The calling service, by its certificate or service token.
-		handler := m.identity.HTTP(s.Handler())
+		handler := m.identity.HTTP(routes)
 		if cfg.AccessLog {
 			handler = sl.HTTPMiddleware(logger, sl.HTTPConfig{RequestIDHeader: "X-Request-Id"})(handler)
 		}
