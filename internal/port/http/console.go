@@ -36,7 +36,7 @@ type consoleCaller struct{}
 func ConsoleHandler(svc *sandboxes.Service, version string, logger *slog.Logger) (http.Handler, error) {
 	api := Handler(svc)
 	logged := sl.HTTPMiddleware(logger, sl.HTTPConfig{Skip: func(r *http.Request) bool { return r.Method == http.MethodGet }})
-	endpoint, err := httptools.New(httptools.Config{
+	return httptools.New(httptools.Config{
 		Handler: logged(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c, _ := r.Context().Value(consoleCaller{}).(sandbox.Caller)
 			sl.AddRequestAttrs(r.Context(), slog.String("app.id", c.App), slog.String("user.id", c.ID))
@@ -46,17 +46,6 @@ func ConsoleHandler(svc *sandboxes.Service, version string, logger *slog.Logger)
 		Authenticate: func(next http.Handler) http.Handler { return authenticated(svc, next) },
 		Server:       dock.Options{Name: "atoll", Version: version, Instructions: consoleInstructions, Timeout: consoleTimeout},
 	})
-	if err != nil {
-		return nil, err
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// atoll listens on loopback, behind a proxy that may pass its own name
-		// on, which dock would refuse there. That guards servers without
-		// authentication against rebound names; every request here has a token.
-		r = r.WithContext(r.Context())
-		r.Host = "localhost"
-		endpoint.ServeHTTP(w, r)
-	}), nil
 }
 
 // authenticated lets through whom the API knows, and answers anyone else as
